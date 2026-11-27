@@ -1,0 +1,567 @@
+--!strict
+-- Contrôleur client : reçoit GameState, prépare l'affichage, transforme les clics en requêtes.
+-- Aucune règle du jeu ici : seuls les coups légaux envoyés par le serveur sont proposés.
+-- Aucun require ni API Roblox : tout est injecté (Main.client.luau en jeu, tests/client.luau sous Lune).
+
+-- Types recopiés de server/GameService (ClientView).
+export type Side = "left" | "right"
+
+export type Move = {
+	kind: "play" | "pass",
+	tileId: number?,
+	side: Side?,
+}
+
+export type Tile = {
+	id: number,
+	a: number,
+	b: number,
+}
+
+export type PlacedTile = {
+	tileId: number,
+	left: number,
+	right: number,
+}
+
+export type HistoryEntry = {
+	player: number,
+	kind: "play" | "pass",
+	tileId: number?,
+	side: Side?,
+	leftEnd: number?,
+	rightEnd: number?,
+}
+
+export type RoundResult = {
+	reason: "domino" | "blocked",
+	winner: number?,
+	pipTotals: { number },
+}
+
+export type MatchResult = {
+	winner: number,
+	cochons: { number },
+}
+
+export type TablePhase = "Waiting" | "Dealing" | "Playing" | "RoundEnd" | "MatchEnd" | "Closed"
+
+export type SeatStatus = "empty" | "human" | "bot" | "away"
+
+export type SeatView = {
+	status: SeatStatus,
+	name: string,
+	handCount: number,
+	score: number,
+}
+
+export type ClientView = {
+	tableId: string,
+	phase: TablePhase,
+	playerCount: number,
+	yourSeat: number,
+	seats: { SeatView },
+	yourHand: { Tile },
+	chain: { PlacedTile },
+	leftEnd: number?,
+	rightEnd: number?,
+	currentSeat: number?,
+	turnEndsAt: number?,
+	legalMoves: { Move },
+	lastAction: HistoryEntry?,
+	roundNumber: number,
+	roundResult: RoundResult?,
+	matchResult: MatchResult?,
+}
+
+-- Points d'accroche pour les sons et effets (voir Effects.luau).
+export type Hooks = {
+	onDeal: (roundNumber: number) -> (),
+	onTurnStart: (seat: number, isMine: boolean) -> (),
+	onTilePlaced: (seat: number, tileId: number, side: Side?, isMine: boolean) -> (),
+	onPass: (seat: number, isMine: boolean) -> (),
+	onBoude: () -> (),
+	onInvalidTap: (tileId: number) -> (),
+	onRoundEnd: (result: RoundResult, iWon: boolean) -> (),
+	onMatchEnd: (result: MatchResult, iWon: boolean, iAmCochon: boolean) -> (),
+}
+
+export type HandTileModel = {
+	id: number,
+	a: number,
+	b: number,
+	playable: boolean,
+	selected: boolean,
+}
+
+export type SeatPosition = "left" | "top" | "right"
+
+export type OpponentModel = {
+	seat: number,
+	position: SeatPosition,
+	name: string,
+	status: SeatStatus,
+	handCount: number,
+	score: number,
+	isCurrent: boolean,
+}
+
+export type SideChoice = {
+	tileId: number,
+	leftEnd: number,
+	rightEnd: number,
+}
+
+-- Tout ce que l'écran affiche, déjà calculé.
+export type DisplayModel = {
+	phase: TablePhase | "Connecting",
+	mySeat: number,
+	myScore: number,
+	isMyTurn: boolean,
+	isBoude: boolean,
+	canPass: boolean,
+	waitingForServer: boolean,
+	hand: { HandTileModel },
+	opponents: { OpponentModel },
+	chain: { PlacedTile },
+	leftEnd: number?,
+	rightEnd: number?,
+	lastPlacedSide: Side?,
+	sideChoice: SideChoice?,
+	banner: string?,
+	roundNumber: number,
+}
+
+export type PlayPayload = {
+	tileId: number,
+	side: Side,
+}
+
+export type Deps = {
+	sendPlay: (payload: PlayPayload) -> (),
+	sendPass: () -> (),
+	-- Doit appeler callback plus tard ; renvoie une fonction d'annulation.
+	schedule: (seconds: number, callback: () -> ()) -> () -> (),
+	hooks: Hooks,
+	onChanged: (model: DisplayModel) -> (),
+	autoPassSeconds: number?,
+	requestTimeoutSeconds: number?,
+}
+
+export type TapResult = "sent" | "choose" | "cancelled" | "invalid" | "ignored"
+
+export type GameClient = {
+	onGameState: (view: ClientView) -> (),
+	tapTile: (tileId: number) -> TapResult,
+	chooseSide: (side: Side) -> boolean,
+	cancelChoice: () -> (),
+	pressPass: () -> boolean,
+	getModel: () -> DisplayModel,
+	getStatusText: (serverNow: number) -> string,
+}
+
+local GameClient = {}
+
+GameClient.AUTO_PASS_SECONDS = 1.5
+-- Sans réponse du serveur dans ce délai, on peut renvoyer une requête.
+GameClient.REQUEST_TIMEOUT_SECONDS = 2
+
+-- Place des adversaires selon leur écart avec moi (sens du jeu : vers la droite).
+local POSITIONS: { [number]: { SeatPosition } } = {
+	[2] = { "top" },
+	[3] = { "right", "left" },
+	[4] = { "right", "top", "left" },
+}
+
+local function isMyTurn(view: ClientView): boolean
+	return view.phase == "Playing" and view.currentSeat == view.yourSeat and #view.legalMoves > 0
+end
+
+local function hasPass(view: ClientView): boolean
+	for _, move in view.legalMoves do
+		if move.kind == "pass" then
+			return true
+		end
+	end
+	return false
+end
+
+local function movesFor(view: ClientView, tileId: number): { Move }
+	local moves: { Move } = {}
+	for _, move in view.legalMoves do
+		if move.kind == "play" and move.tileId == tileId then
+			table.insert(moves, move)
+		end
+	end
+	return moves
+end
+
+local function nameOf(view: ClientView, seat: number): string
+	local info = view.seats[seat]
+	return if info then info.name else `Joueur {seat}`
+end
+
+-- Identifie la dernière action (aucune action ne se répète deux fois de suite).
+local function actionKeyOf(view: ClientView): string
+	local action = view.lastAction
+	if action == nil then
+		return `{view.roundNumber}:none`
+	end
+	return `{view.roundNumber}:{#view.chain}:{action.player}:{action.kind}:{action.tileId or 0}`
+end
+
+-- Identifie le tour en cours : change à chaque coup, manche ou phase.
+local function turnKeyOf(view: ClientView): string
+	if view.phase ~= "Playing" then
+		return `{view.phase}:{view.roundNumber}`
+	end
+	return `Playing:{view.currentSeat}:{actionKeyOf(view)}`
+end
+
+local function cochonNames(view: ClientView, result: MatchResult): string
+	local names: { string } = {}
+	for _, seat in result.cochons do
+		table.insert(names, if seat == view.yourSeat then "toi" else nameOf(view, seat))
+	end
+	return table.concat(names, ", ")
+end
+
+local function bannerOf(view: ClientView): string?
+	local mySeat = view.yourSeat
+	if view.phase == "Waiting" then
+		return "En attente de joueurs…"
+	elseif view.phase == "Closed" then
+		return "Table fermée"
+	elseif view.phase == "RoundEnd" then
+		local result = view.roundResult
+		if result == nil then
+			return nil
+		end
+		local winner = result.winner
+		if winner == nil then
+			return "Partie bloquée : manche nulle"
+		end
+		local who = if winner == mySeat then "Tu gagnes la manche" else `{nameOf(view, winner)} gagne la manche`
+		local why = if result.reason == "domino" then "plus de dominos" else "partie bloquée, plus petit total"
+		return `{who} ({why})`
+	elseif view.phase == "MatchEnd" then
+		local result = view.matchResult
+		if result == nil then
+			return nil
+		end
+		local text = if result.winner == mySeat
+			then "Tu gagnes la partie !"
+			else `{nameOf(view, result.winner)} gagne la partie !`
+		if #result.cochons == 1 then
+			text ..= `\nCochon : {cochonNames(view, result)}`
+		elseif #result.cochons > 1 then
+			text ..= `\nCochons : {cochonNames(view, result)}`
+		end
+		return text
+	end
+	return nil
+end
+
+local function emptyModel(): DisplayModel
+	return {
+		phase = "Connecting",
+		mySeat = 0,
+		myScore = 0,
+		isMyTurn = false,
+		isBoude = false,
+		canPass = false,
+		waitingForServer = false,
+		hand = {},
+		opponents = {},
+		chain = {},
+		leftEnd = nil,
+		rightEnd = nil,
+		lastPlacedSide = nil,
+		sideChoice = nil,
+		banner = "Connexion…",
+		roundNumber = 0,
+	}
+end
+
+function GameClient.new(deps: Deps): GameClient
+	local hooks = deps.hooks
+	local autoPassSeconds = deps.autoPassSeconds or GameClient.AUTO_PASS_SECONDS
+	local requestTimeout = deps.requestTimeoutSeconds or GameClient.REQUEST_TIMEOUT_SECONDS
+
+	local view: ClientView? = nil
+	local turnKey = ""
+	local actionKey = ""
+	local waiting = false -- requête envoyée, en attente du serveur
+	local sideChoice: number? = nil
+	local cancelAutoPass: (() -> ())? = nil
+	local cancelRequestTimer: (() -> ())? = nil
+
+	local function buildModel(): DisplayModel
+		local v = view
+		if v == nil then
+			return emptyModel()
+		end
+		local myTurn = isMyTurn(v)
+		local active = myTurn and not waiting
+
+		local hand: { HandTileModel } = {}
+		for _, tile in v.yourHand do
+			table.insert(hand, {
+				id = tile.id,
+				a = tile.a,
+				b = tile.b,
+				playable = active and #movesFor(v, tile.id) > 0,
+				selected = sideChoice == tile.id,
+			})
+		end
+
+		local opponents: { OpponentModel } = {}
+		local positions = POSITIONS[v.playerCount] or {}
+		for offset = 1, v.playerCount - 1 do
+			local seat = (v.yourSeat - 1 + offset) % v.playerCount + 1
+			local info = v.seats[seat]
+			table.insert(opponents, {
+				seat = seat,
+				position = positions[offset] or "top",
+				name = info.name,
+				status = info.status,
+				handCount = info.handCount,
+				score = info.score,
+				isCurrent = v.phase == "Playing" and v.currentSeat == seat,
+			})
+		end
+
+		local choice: SideChoice? = nil
+		if sideChoice and v.leftEnd and v.rightEnd then
+			choice = { tileId = sideChoice, leftEnd = v.leftEnd, rightEnd = v.rightEnd }
+		end
+
+		local last = v.lastAction
+		local me = v.seats[v.yourSeat]
+		return {
+			phase = v.phase,
+			mySeat = v.yourSeat,
+			myScore = if me then me.score else 0,
+			isMyTurn = myTurn,
+			isBoude = myTurn and hasPass(v),
+			canPass = active and hasPass(v),
+			waitingForServer = waiting,
+			hand = hand,
+			opponents = opponents,
+			chain = v.chain,
+			leftEnd = v.leftEnd,
+			rightEnd = v.rightEnd,
+			lastPlacedSide = if last and last.kind == "play" then last.side else nil,
+			sideChoice = choice,
+			banner = bannerOf(v),
+			roundNumber = v.roundNumber,
+		}
+	end
+
+	local function notify()
+		deps.onChanged(buildModel())
+	end
+
+	local function stopAutoPass()
+		local cancel = cancelAutoPass
+		cancelAutoPass = nil
+		if cancel then
+			cancel()
+		end
+	end
+
+	local function clearRequest()
+		waiting = false
+		local cancel = cancelRequestTimer
+		cancelRequestTimer = nil
+		if cancel then
+			cancel()
+		end
+	end
+
+	-- Une seule requête à la fois ; verrou levé par la vue suivante ou après le délai.
+	local function sendMove(move: Move)
+		clearRequest()
+		stopAutoPass()
+		sideChoice = nil
+		waiting = true
+		cancelRequestTimer = deps.schedule(requestTimeout, function()
+			cancelRequestTimer = nil
+			waiting = false
+			notify()
+		end)
+		if move.kind == "pass" then
+			deps.sendPass()
+		else
+			deps.sendPlay({ tileId = move.tileId :: number, side = move.side :: Side })
+		end
+		notify()
+	end
+
+	local client = {} :: GameClient
+
+	function client.onGameState(newView: ClientView)
+		local previous = view
+		view = newView
+		local mySeat = newView.yourSeat
+
+		if
+			newView.phase == "Dealing"
+			and (previous == nil or previous.phase ~= "Dealing" or previous.roundNumber ~= newView.roundNumber)
+		then
+			hooks.onDeal(newView.roundNumber)
+		end
+
+		-- nouvelle action sur la table (pas au premier état reçu)
+		local newActionKey = actionKeyOf(newView)
+		if newActionKey ~= actionKey then
+			actionKey = newActionKey
+			local action = newView.lastAction
+			if action and previous ~= nil then
+				if action.kind == "play" then
+					hooks.onTilePlaced(action.player, action.tileId :: number, action.side, action.player == mySeat)
+				else
+					hooks.onPass(action.player, action.player == mySeat)
+				end
+			end
+		end
+
+		-- nouveau tour : verrous levés, boudé détecté
+		local newTurnKey = turnKeyOf(newView)
+		if newTurnKey ~= turnKey then
+			turnKey = newTurnKey
+			clearRequest()
+			stopAutoPass()
+			sideChoice = nil
+			local current = newView.currentSeat
+			if newView.phase == "Playing" and current then
+				hooks.onTurnStart(current, current == mySeat)
+			end
+			if isMyTurn(newView) and hasPass(newView) then
+				hooks.onBoude()
+				local key = newTurnKey
+				cancelAutoPass = deps.schedule(autoPassSeconds, function()
+					cancelAutoPass = nil
+					local v = view
+					if turnKey == key and not waiting and v and isMyTurn(v) and hasPass(v) then
+						sendMove({ kind = "pass" })
+					end
+				end)
+			end
+		end
+
+		if previous ~= nil and newView.phase ~= previous.phase then
+			local roundResult = newView.roundResult
+			local matchResult = newView.matchResult
+			if (newView.phase == "RoundEnd" or newView.phase == "MatchEnd") and roundResult then
+				hooks.onRoundEnd(roundResult, roundResult.winner == mySeat)
+			end
+			if newView.phase == "MatchEnd" and matchResult then
+				hooks.onMatchEnd(
+					matchResult,
+					matchResult.winner == mySeat,
+					table.find(matchResult.cochons, mySeat) ~= nil
+				)
+			end
+		end
+
+		notify()
+	end
+
+	function client.tapTile(tileId: number): TapResult
+		local v = view
+		if v == nil or not isMyTurn(v) or waiting then
+			return "ignored"
+		end
+		if sideChoice == tileId then
+			sideChoice = nil
+			notify()
+			return "cancelled"
+		end
+		local moves = movesFor(v, tileId)
+		if #moves == 0 then
+			hooks.onInvalidTap(tileId)
+			return "invalid"
+		end
+		-- deux côtés possibles : on demande, sauf si les deux bouts sont identiques
+		if #moves == 1 or v.leftEnd == v.rightEnd then
+			sendMove(moves[1])
+			return "sent"
+		end
+		sideChoice = tileId
+		notify()
+		return "choose"
+	end
+
+	function client.chooseSide(side: Side): boolean
+		local v = view
+		local tileId = sideChoice
+		if v == nil or tileId == nil or waiting or not isMyTurn(v) then
+			return false
+		end
+		for _, move in movesFor(v, tileId) do
+			if move.side == side then
+				sendMove(move)
+				return true
+			end
+		end
+		return false
+	end
+
+	function client.cancelChoice()
+		if sideChoice ~= nil then
+			sideChoice = nil
+			notify()
+		end
+	end
+
+	function client.pressPass(): boolean
+		local v = view
+		if v == nil or waiting or not isMyTurn(v) or not hasPass(v) then
+			return false
+		end
+		sendMove({ kind = "pass" })
+		return true
+	end
+
+	function client.getModel(): DisplayModel
+		return buildModel()
+	end
+
+	-- Texte du bandeau du haut, avec le compte à rebours (horloge serveur).
+	function client.getStatusText(serverNow: number): string
+		local v = view
+		if v == nil then
+			return "Connexion…"
+		end
+		if v.phase == "Waiting" then
+			return "En attente de joueurs…"
+		elseif v.phase == "Dealing" then
+			return `Manche {v.roundNumber} : distribution…`
+		elseif v.phase == "RoundEnd" then
+			return "Fin de la manche"
+		elseif v.phase == "MatchEnd" then
+			return "Fin de la partie"
+		elseif v.phase == "Closed" then
+			return "Table fermée"
+		end
+
+		local endsAt = v.turnEndsAt
+		local suffix = if endsAt then ` · {math.max(0, math.ceil(endsAt - serverNow))} s` else ""
+		if isMyTurn(v) then
+			if hasPass(v) then
+				return "Boudé ! Tu passes…"
+			end
+			return `À toi de jouer{suffix}`
+		end
+		local current = v.currentSeat
+		if current == nil then
+			return ""
+		end
+		return `Tour de {nameOf(v, current)}{suffix}`
+	end
+
+	return client
+end
+
+return GameClient

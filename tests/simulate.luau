@@ -9,86 +9,19 @@ local GameService = require("../src/server/GameService")
 local RulesConfig = require("../src/shared/Rules/RulesConfig")
 local RulesEngine = require("../src/shared/Rules/RulesEngine")
 local TileDefs = require("../src/shared/Rules/TileDefs")
+local VirtualClock = require("./lib/VirtualClock")
+local makeRng = require("./lib/Rng")
 
 type ClientView = GameService.ClientView
 type Move = GameService.Move
 type Rng = GameService.Rng
+type Clock = VirtualClock.Clock
 
 local SETTINGS = GameService.DEFAULT_SETTINGS
 local DECK = TileDefs.createDeck(6)
 local TOTAL_MATCHES = 10000
 local MATCHES_PER_TABLE = 2
 local FOUR_PLAYER_SHARE = 5 -- une table sur 5 à 4 joueurs
-
--- Hasard reproductible (Park-Miller).
-local function makeRng(seed: number): Rng
-	local current = seed % 2147483646 + 1
-	return function(min: number, max: number): number
-		current = (current * 48271) % 2147483647
-		return min + current % (max - min + 1)
-	end
-end
-
--- Horloge virtuelle : les évènements s'exécutent dans l'ordre (heure, puis ordre de création).
-type Event = { at: number, seq: number, callback: () -> () }
-
-type Clock = {
-	now: () -> number,
-	schedule: (seconds: number, callback: () -> ()) -> () -> (),
-	step: () -> boolean,
-	advance: (seconds: number) -> (),
-}
-
-local function newClock(): Clock
-	local time = 0
-	local seq = 0
-	local events: { Event } = {}
-
-	local function runNext(limit: number?): boolean
-		local best: number? = nil
-		for i, event in events do
-			local current = if best then events[best] else nil
-			if current == nil or event.at < current.at or (event.at == current.at and event.seq < current.seq) then
-				best = i
-			end
-		end
-		if best == nil or (limit ~= nil and events[best].at > limit) then
-			return false
-		end
-		local event = table.remove(events, best) :: Event
-		time = math.max(time, event.at)
-		event.callback()
-		return true
-	end
-
-	return {
-		now = function(): number
-			return time
-		end,
-		schedule = function(seconds: number, callback: () -> ()): () -> ()
-			seq += 1
-			local event: Event = { at = time + seconds, seq = seq, callback = callback }
-			table.insert(events, event)
-			return function()
-				local index = table.find(events, event)
-				if index then
-					table.remove(events, index)
-				end
-			end
-		end,
-		step = function(): boolean
-			return runNext(nil)
-		end,
-		advance = function(seconds: number)
-			local limit = time + seconds
-			local more = true
-			while more do
-				more = runNext(limit)
-			end
-			time = limit
-		end,
-	}
-end
 
 local stats = {
 	tables = 0,
@@ -190,7 +123,7 @@ local function checkView(h: Harness, client: FakeClient, view: ClientView)
 end
 
 local function newHarness(seed: number, config: GameService.Config?): Harness
-	local clock = newClock()
+	local clock = VirtualClock.new()
 	local h: Harness = {
 		clock = clock,
 		game = nil :: any,

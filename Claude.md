@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/simulate` et `lune run tests/rules`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/simulate` et `lune run tests/client`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -32,10 +32,14 @@ src/
     Remotes.luau
   client/
     Main.client.luau
-    Controllers/  TableView.luau, HandUI.luau, QuickChatWheel.luau
+    Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
+                  TableView.luau, HandUI.luau, DominoTile.luau (affichage),
+                  Effects.luau (accroches sons/effets), QuickChatWheel.luau
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)
+  client.luau     (GameClient avec faux serveur + intégration avec GameService)
+  lib/            (horloge virtuelle, hasard reproductible)
 
 ## Conventions Luau
 - `--!strict` en tête de chaque fichier. Types exportés (`export type`) pour Tile, Hand, TableState, Move, Config.
