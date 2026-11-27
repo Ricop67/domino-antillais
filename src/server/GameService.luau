@@ -89,6 +89,7 @@ export type BotLevel = "easy" | "normal" | "tonton"
 export type BotView = {
 	seat: number,
 	playerCount: number,
+	maxPip: number,
 	hand: { Tile },
 	legalMoves: { Move },
 	leftEnd: number?,
@@ -438,6 +439,7 @@ function GameService.new(deps: Deps): GameTable
 		local view: BotView = {
 			seat = index,
 			playerCount = playerCount,
+			maxPip = deps.config.maxPip,
 			hand = table.clone(s.hands[index]),
 			legalMoves = engine.getLegalMoves(s),
 			leftEnd = s.leftEnd,

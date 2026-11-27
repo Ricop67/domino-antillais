@@ -12,7 +12,8 @@ local RulesEngine = require(Shared.Rules.RulesEngine)
 local TileDefs = require(Shared.Rules.TileDefs)
 local GameService = require(script.Parent.GameService)
 
-local BOT_LEVEL: GameService.BotLevel = "easy"
+-- TODO (étape matchmaking) : niveau choisi par table (ex. tonton en table privée)
+local BOT_LEVEL: GameService.BotLevel = "normal"
 
 local random = Random.new()
 

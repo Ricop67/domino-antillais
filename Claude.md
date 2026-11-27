@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/simulate` et `lune run tests/client`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate` et `lune run tests/client`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -39,6 +39,7 @@ src/
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)
+  bots.luau       (légalité, anti-triche, tournoi easy / normal / tonton)
   client.luau     (GameClient avec faux serveur + intégration avec GameService)
   lib/            (horloge virtuelle, hasard reproductible)
 

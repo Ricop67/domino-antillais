@@ -137,7 +137,7 @@ local function checkView(h: Harness, client: FakeClient, view: ClientView)
 	end
 end
 
-local function newHarness(seed: number, config: GameService.Config?): Harness
+local function newHarness(seed: number, config: GameService.Config?, botLevel: GameService.BotLevel?): Harness
 	local clock = VirtualClock.new()
 	local h: Harness = {
 		clock = clock,
@@ -204,7 +204,7 @@ local function newHarness(seed: number, config: GameService.Config?): Harness
 		deck = DECK,
 		rulesEngine = engine,
 		botAI = bot,
-		botLevel = "easy",
+		botLevel = botLevel or "easy",
 		rng = makeRng(seed),
 		now = clock.now,
 		schedule = schedule,
@@ -818,7 +818,8 @@ end
 local function simulateTable(seed: number, playerCount: number)
 	local config = RulesConfig.get()
 	config.playerCount = playerCount
-	local h = newHarness(seed, config)
+	local levels: { GameService.BotLevel } = { "easy", "normal", "tonton" }
+	local h = newHarness(seed, config, levels[seed % #levels + 1])
 	local rng = makeRng(seed * 7919 + 13)
 	local humans = rng(1, playerCount)
 	for userId = 1, humans do
