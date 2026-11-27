@@ -9,12 +9,24 @@
 --   LobbyState    serveur -> client : LobbyState (voir server/Lobby) : menu ou assis, code privé, erreur
 --   PlayerData    serveur -> client : PublicData (voir server/PlayerStats) : SES pièces, stats et réglages
 --   SaveSettings  client -> serveur : réglages { viewMode, viewModeChosen, effectsEnabled, shakeLevel, soundEnabled }
+--   QuickChat     client -> serveur : { phraseId: string } (phrase prédéfinie, voir shared/QuickChat)
+--   ChatBubble    serveur -> client : { seat: number, phraseId: string } (joueurs de la même table)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local FOLDER_NAME = "GameRemotes"
-local EVENT_NAMES = { "PlayMove", "Pass", "GameState", "LobbyRequest", "LobbyState", "PlayerData", "SaveSettings" }
+local EVENT_NAMES = {
+	"PlayMove",
+	"Pass",
+	"GameState",
+	"LobbyRequest",
+	"LobbyState",
+	"PlayerData",
+	"SaveSettings",
+	"QuickChat",
+	"ChatBubble",
+}
 
 export type PlayRequest = {
 	tileId: number,
@@ -29,6 +41,8 @@ export type Remotes = {
 	LobbyState: RemoteEvent,
 	PlayerData: RemoteEvent,
 	SaveSettings: RemoteEvent,
+	QuickChat: RemoteEvent,
+	ChatBubble: RemoteEvent,
 }
 
 local function createFolder(): Instance
@@ -62,6 +76,8 @@ local remotes: Remotes = {
 	LobbyState = getEvent("LobbyState"),
 	PlayerData = getEvent("PlayerData"),
 	SaveSettings = getEvent("SaveSettings"),
+	QuickChat = getEvent("QuickChat"),
+	ChatBubble = getEvent("ChatBubble"),
 }
 
 return remotes

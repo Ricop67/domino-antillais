@@ -29,6 +29,22 @@ EffectsConfig.SOUND_IDS = table.freeze({
 	cochon = "",
 } :: { [SoundName]: string })
 
+-- Voix de la tchatche, une par phrase (identifiants de shared/QuickChat). "" = pas de voix.
+EffectsConfig.CHAT_VOICE_IDS = table.freeze({
+	bonjou = "",
+	dormi = "",
+	soley = "",
+	lekol = "",
+	lou = "",
+	leson = "",
+	kochon = "",
+	ayayay = "",
+	misa = "",
+	ayen = "",
+	anko = "",
+	mesi = "",
+} :: { [string]: string })
+
 EffectsConfig.SOUND_VOLUME = 0.7
 
 -- Secousse de l'interface au claquer (pixels au départ, puis amortie).

@@ -196,6 +196,8 @@ export type GameTable = {
 	handlePass: (userId: number, payload: any) -> boolean,
 	getPhase: () -> TablePhase,
 	getSeatOf: (userId: number) -> number?,
+	-- chaque humain connecté et son siège (ex. diffuser une bulle de tchatche à la table)
+	forEachHuman: (callback: (player: PlayerHandle, seat: number) -> ()) -> (),
 	-- serveur et tests uniquement : contient toutes les mains
 	getState: () -> TableState?,
 	close: () -> (),
@@ -738,6 +740,14 @@ function GameService.new(deps: Deps): GameTable
 
 	function gameTable.getPhase(): TablePhase
 		return phase
+	end
+
+	function gameTable.forEachHuman(callback: (player: PlayerHandle, seat: number) -> ())
+		for index, seat in seats do
+			if isHumanControlled(index) and seat.player ~= nil then
+				callback(seat.player, index)
+			end
+		end
 	end
 
 	function gameTable.getSeatOf(userId: number): number?

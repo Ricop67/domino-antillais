@@ -14,6 +14,8 @@ export type Effects = {
 	hooks: GameClient.Hooks,
 	-- appelé par TableView quand un domino touche la table (fin de l'animation)
 	onTileLanded: (isMine: boolean) -> (),
+	-- bulle de tchatche affichée : voix de la phrase si elle existe
+	onChat: (phraseId: string, isMine: boolean) -> (),
 	-- applique le décalage de secousse en pixels (interface en 2D, caméra en 3D)
 	setShakeApplier: (apply: (dx: number, dy: number) -> ()) -> (),
 }
@@ -37,6 +39,21 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 			sounds[name] = sound
 		elseif id ~= "" then
 			warn(`[Domino] SoundId ignoré pour « {name} » : {id}`)
+		end
+	end
+
+	local voices: { [string]: Sound } = {}
+	for phraseId, id in EffectsConfig.CHAT_VOICE_IDS do
+		local assetId = EffectsConfig.toAssetId(id)
+		if assetId then
+			local voice = Instance.new("Sound")
+			voice.Name = `Voice_{phraseId}`
+			voice.SoundId = assetId
+			voice.Volume = EffectsConfig.SOUND_VOLUME
+			voice.Parent = folder
+			voices[phraseId] = voice
+		elseif id ~= "" then
+			warn(`[Domino] Voix ignorée pour « {phraseId} » : {id}`)
 		end
 	end
 
@@ -126,6 +143,12 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		onTileLanded = function(_isMine: boolean)
 			play("clack")
 			shake()
+		end,
+		onChat = function(phraseId: string, _isMine: boolean)
+			local voice = voices[phraseId]
+			if voice and settings.get().soundEnabled then
+				voice:Play()
+			end
 		end,
 		setShakeApplier = function(apply: (dx: number, dy: number) -> ())
 			applyShake = apply

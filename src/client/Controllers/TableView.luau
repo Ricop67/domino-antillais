@@ -50,6 +50,9 @@ export type TableView = {
 	render: (model: GameClient.DisplayModel) -> (),
 	applyShake: (dx: number, dy: number) -> (),
 	showToast: (text: string) -> (),
+	-- bulle de tchatche à côté du joueur qui parle (seat = siège côté serveur)
+	showChatBubble: (seat: number, text: string, seconds: number) -> (),
+	hud: Frame, -- cadre de l'interface de jeu (pour y ajouter des boutons)
 }
 
 type SeatPanel = {
@@ -516,6 +519,69 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		status.Text = actions.getStatusText()
 	end
 
+	-- Bulles de tchatche : une par place, à côté de son panneau.
+	local BUBBLE_SPOTS: { [string]: { position: UDim2, anchor: Vector2 } } = {
+		left = { position = UDim2.fromScale(0.16, 0.13), anchor = Vector2.new(0, 0) },
+		right = { position = UDim2.fromScale(0.84, 0.13), anchor = Vector2.new(1, 0) },
+		top = { position = UDim2.fromScale(0.5, 0.28), anchor = Vector2.new(0.5, 0) },
+		me = { position = UDim2.fromScale(0.83, 0.72), anchor = Vector2.new(1, 1) },
+	}
+	local bubbles: { [string]: { frame: Frame, label: TextLabel, token: number } } = {}
+
+	local function bubbleFor(spot: string): { frame: Frame, label: TextLabel, token: number }
+		local existing = bubbles[spot]
+		if existing then
+			return existing
+		end
+		local placement = BUBBLE_SPOTS[spot]
+		local frame = Instance.new("Frame")
+		frame.Name = `Bubble_{spot}`
+		frame.AnchorPoint = placement.anchor
+		frame.Position = placement.position
+		frame.Size = UDim2.fromScale(0.26, 0.085)
+		frame.BackgroundColor3 = Color3.fromRGB(255, 252, 240)
+		frame.BorderSizePixel = 0
+		frame.ZIndex = 4
+		frame.Visible = false
+		addCorner(frame, 0.3)
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = TURN_COLOR
+		stroke.Thickness = 2
+		stroke.Parent = frame
+		local label = newLabel(frame, "Text", UDim2.fromScale(0.05, 0.12), UDim2.fromScale(0.9, 0.76))
+		label.TextColor3 = Color3.fromRGB(40, 28, 16)
+		frame.Parent = content
+		local bubble = { frame = frame, label = label, token = 0 }
+		bubbles[spot] = bubble
+		return bubble
+	end
+
+	local function showChatBubble(seat: number, text: string, seconds: number)
+		local model = lastModel
+		if model == nil then
+			return
+		end
+		local spot: string? = if seat == model.mySeat then "me" else nil
+		for _, opponent in model.opponents do
+			if opponent.seat == seat then
+				spot = opponent.position
+			end
+		end
+		if spot == nil then
+			return
+		end
+		local bubble = bubbleFor(spot)
+		bubble.token += 1
+		local token = bubble.token
+		bubble.label.Text = text
+		bubble.frame.Visible = true
+		task.delay(seconds, function()
+			if bubble.token == token then
+				bubble.frame.Visible = false
+			end
+		end)
+	end
+
 	local function showToast(text: string)
 		toastToken += 1
 		local token = toastToken
@@ -542,6 +608,8 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			board.applyShake(dx, dy)
 		end,
 		showToast = showToast,
+		showChatBubble = showChatBubble,
+		hud = content,
 	}
 end
 

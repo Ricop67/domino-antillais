@@ -16,6 +16,8 @@ local GameClient = require(Controllers.GameClient)
 local LobbyClient = require(Controllers.LobbyClient)
 local LobbyView = require(Controllers.LobbyView)
 local PlayerDataClient = require(Controllers.PlayerDataClient)
+local QuickChat = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("QuickChat"))
+local QuickChatWheel = require(Controllers.QuickChatWheel)
 local TableView = require(Controllers.TableView)
 
 -- mobile : pas de joystick ni d'inventaire par-dessus la main, écran en paysage
@@ -135,6 +137,23 @@ local playerData = PlayerDataClient.new({
 })
 lobbyView.setProfileText(playerData.getSummary())
 Remotes.PlayerData.OnClientEvent:Connect(playerData.onPlayerData)
+
+-- Tchatche : la roue envoie l'identifiant d'une phrase ; le serveur renvoie la bulle à toute la table.
+QuickChatWheel.new(playerGui, view.hud, function(phraseId: string)
+	Remotes.QuickChat:FireServer({ phraseId = phraseId })
+end)
+Remotes.ChatBubble.OnClientEvent:Connect(function(message: any)
+	if typeof(message) ~= "table" then
+		return
+	end
+	local phrase = QuickChat.get(message.phraseId)
+	local seat = message.seat
+	if phrase == nil or typeof(seat) ~= "number" then
+		return
+	end
+	view.showChatBubble(seat, phrase.text, QuickChat.BUBBLE_SECONDS)
+	effects.onChat(phrase.id, seat == client.getModel().mySeat)
+end)
 
 Remotes.LobbyState.OnClientEvent:Connect(lobby.onLobbyState)
 Remotes.GameState.OnClientEvent:Connect(function(gameView: GameClient.ClientView)
