@@ -1,15 +1,18 @@
 --!strict
--- RemoteEvents de la table de jeu. Le serveur les crée, le client les attend.
+-- RemoteEvents du jeu. Le serveur les crée, le client les attend.
 -- Contrat :
---   PlayMove   client -> serveur : { tileId: number, side: "left" | "right" }
---   Pass       client -> serveur : aucun argument (boudé)
---   GameState  serveur -> client : ClientView (voir server/GameService), SA main uniquement
+--   PlayMove      client -> serveur : { tileId: number, side: "left" | "right" }
+--   Pass          client -> serveur : aucun argument (boudé)
+--   GameState     serveur -> client : ClientView (voir server/GameService), SA main uniquement
+--   LobbyRequest  client -> serveur : { action: "play" | "createPrivate" | "start" | "leave" }
+--                                     ou { action: "joinPrivate", code: string }
+--   LobbyState    serveur -> client : LobbyState (voir server/Lobby) : menu ou assis, code privé, erreur
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local FOLDER_NAME = "GameRemotes"
-local EVENT_NAMES = { "PlayMove", "Pass", "GameState" }
+local EVENT_NAMES = { "PlayMove", "Pass", "GameState", "LobbyRequest", "LobbyState" }
 
 export type PlayRequest = {
 	tileId: number,
@@ -20,6 +23,8 @@ export type Remotes = {
 	PlayMove: RemoteEvent,
 	Pass: RemoteEvent,
 	GameState: RemoteEvent,
+	LobbyRequest: RemoteEvent,
+	LobbyState: RemoteEvent,
 }
 
 local function createFolder(): Instance
@@ -49,6 +54,8 @@ local remotes: Remotes = {
 	PlayMove = getEvent("PlayMove"),
 	Pass = getEvent("Pass"),
 	GameState = getEvent("GameState"),
+	LobbyRequest = getEvent("LobbyRequest"),
+	LobbyState = getEvent("LobbyState"),
 }
 
 return remotes

@@ -13,6 +13,8 @@ local ClientSettings = require(Controllers.ClientSettings)
 local DeviceProfile = require(Controllers.DeviceProfile)
 local Effects = require(Controllers.Effects)
 local GameClient = require(Controllers.GameClient)
+local LobbyClient = require(Controllers.LobbyClient)
+local LobbyView = require(Controllers.LobbyView)
 local TableView = require(Controllers.TableView)
 
 -- mobile : pas de joystick ni d'inventaire par-dessus la main, écran en paysage
@@ -23,6 +25,15 @@ playerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
 
 local function serverNow(): number
 	return workspace:GetServerTimeNow()
+end
+
+local function schedule(seconds: number, callback: () -> ()): () -> ()
+	local thread = task.delay(seconds, callback)
+	return function()
+		if coroutine.status(thread) == "suspended" then
+			task.cancel(thread)
+		end
+	end
 end
 
 -- Qualité graphique choisie par le joueur (1 à 10), nil si automatique ou illisible.
@@ -42,6 +53,18 @@ initial.viewMode = DeviceProfile.initialMode(savedQualityLevel())
 local settings = ClientSettings.new(initial)
 local effects = Effects.new(settings)
 local view: TableView.TableView
+local lobbyView: LobbyView.LobbyView
+
+-- Salon : menu au démarrage, puis la table une fois assis.
+local lobby = LobbyClient.new({
+	send = function(payload: LobbyClient.LobbyPayload)
+		Remotes.LobbyRequest:FireServer(payload)
+	end,
+	schedule = schedule,
+	onChanged = function(model: LobbyClient.LobbyModel)
+		lobbyView.render(model)
+	end,
+})
 
 local client = GameClient.new({
 	sendPlay = function(payload: GameClient.PlayPayload)
@@ -50,14 +73,7 @@ local client = GameClient.new({
 	sendPass = function()
 		Remotes.Pass:FireServer()
 	end,
-	schedule = function(seconds: number, callback: () -> ()): () -> ()
-		local thread = task.delay(seconds, callback)
-		return function()
-			if coroutine.status(thread) == "suspended" then
-				task.cancel(thread)
-			end
-		end
-	end,
+	schedule = schedule,
 	hooks = effects.hooks,
 	onChanged = function(model: GameClient.DisplayModel)
 		view.render(model)
@@ -77,6 +93,9 @@ view = TableView.new(playerGui, {
 	getStatusText = function(): string
 		return client.getStatusText(serverNow())
 	end,
+	onLeave = function()
+		lobby.leave()
+	end,
 }, {
 	settings = settings,
 	onTileLanded = effects.onTileLanded,
@@ -84,7 +103,28 @@ view = TableView.new(playerGui, {
 effects.setShakeApplier(view.applyShake)
 
 view.render(client.getModel())
-Remotes.GameState.OnClientEvent:Connect(client.onGameState)
+
+lobbyView = LobbyView.new(playerGui, {
+	onPlay = function()
+		lobby.play()
+	end,
+	onCreatePrivate = function()
+		lobby.createPrivate()
+	end,
+	onJoinPrivate = function(typed: string)
+		lobby.joinPrivate(typed)
+	end,
+	onStart = function()
+		lobby.start()
+	end,
+})
+lobbyView.render(lobby.getModel())
+
+Remotes.LobbyState.OnClientEvent:Connect(lobby.onLobbyState)
+Remotes.GameState.OnClientEvent:Connect(function(gameView: GameClient.ClientView)
+	lobby.onTablePhase(gameView.phase)
+	client.onGameState(gameView)
+end)
 
 -- Détection des appareils lents : en 3D, on mesure quelques secondes ; trop lent -> 2D.
 -- Ne remplace jamais un choix fait dans les réglages.

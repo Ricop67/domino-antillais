@@ -38,6 +38,7 @@ export type Actions = {
 	onSideChoice: (side: GameClient.Side) -> (),
 	onPass: () -> (),
 	getStatusText: () -> string,
+	onLeave: () -> (), -- quitter la table (retour au menu)
 }
 
 export type Options = {
@@ -343,7 +344,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		content,
 		"Settings",
 		UDim2.fromScale(0.5, 0.45),
-		UDim2.fromScale(0.42, 0.74),
+		UDim2.fromScale(0.42, 0.86),
 		Vector2.new(0.5, 0.5),
 		0.05
 	)
@@ -359,21 +360,24 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			"",
 			BUTTON_COLOR,
 			UDim2.fromScale(0.5, y),
-			UDim2.fromScale(0.86, 0.13),
+			UDim2.fromScale(0.86, 0.11),
 			Vector2.new(0.5, 0)
 		)
 	end
-	local viewToggle = settingRow("View", 0.16)
-	local effectsToggle = settingRow("Effects", 0.32)
-	local shakeToggle = settingRow("Shake", 0.48)
-	local soundToggle = settingRow("Sound", 0.64)
+	local viewToggle = settingRow("View", 0.13)
+	local effectsToggle = settingRow("Effects", 0.26)
+	local shakeToggle = settingRow("Shake", 0.39)
+	local soundToggle = settingRow("Sound", 0.52)
+	local leaveButton = settingRow("Leave", 0.67)
+	leaveButton.Text = "Quitter la table"
+	leaveButton.BackgroundColor3 = PASS_COLOR
 	local closeButton = newButton(
 		settingsPanel,
 		"Close",
 		"Fermer",
-		PASS_COLOR,
-		UDim2.fromScale(0.5, 0.83),
-		UDim2.fromScale(0.5, 0.12),
+		BUTTON_COLOR,
+		UDim2.fromScale(0.5, 0.84),
+		UDim2.fromScale(0.5, 0.1),
 		Vector2.new(0.5, 0)
 	)
 
@@ -403,6 +407,10 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 	end)
 	soundToggle.Activated:Connect(function()
 		settings.setSoundEnabled(not settings.get().soundEnabled)
+	end)
+	leaveButton.Activated:Connect(function()
+		settingsPanel.Visible = false
+		actions.onLeave()
 	end)
 
 	gui.Parent = playerGui

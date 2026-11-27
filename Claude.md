@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client` et `lune run tests/table3d`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d` et `lune run tests/lobby`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -23,7 +23,8 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 ## Arborescence cible
 src/
   server/
-    Main.server.luau   (tables, placement des joueurs, branchement des RemoteEvents)
+    Main.server.luau   (branchement des RemoteEvents, création des tables)
+    Lobby.luau         (salon : Jouer, tables privées avec code, quitter, reprise ; testable sous Lune)
     GameService.luau   (une table : sièges, tours, timer, bots, déconnexion ; dépendances injectées, testable sous Lune)
     Services/  DataService.luau
   shared/
@@ -33,6 +34,7 @@ src/
   client/
     Main.client.luau
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
+                  LobbyClient.luau (salon, testable sous Lune) + LobbyView.luau (menu, code privé),
                   ChainLayout.luau, TableLayout3D.luau, DeviceProfile.luau, ClientSettings.luau,
                   EffectsConfig.luau (purs, testés sous Lune),
                   TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,
@@ -44,6 +46,7 @@ tests/
   bots.luau       (légalité, anti-triche, tournoi easy / normal / tonton)
   client.luau     (GameClient avec faux serveur + intégration avec GameService)
   table3d.luau    (chaîne sur le plateau 3D, dominos debout, cadrage caméra, choix 2D/3D)
+  lobby.luau      (salon avec de vraies tables : Jouer, tables privées, quitter, reprise ; client du salon)
   lib/            (horloge virtuelle, hasard reproductible, chaînes réelles, projection caméra)
 
 ## Conventions Luau

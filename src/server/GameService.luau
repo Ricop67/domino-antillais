@@ -178,11 +178,16 @@ export type Deps = {
 	-- siège -> userId des humains encore assis (pour les stats)
 	onMatchEnd: ((result: MatchResult, seatUserIds: { [number]: number }) -> ())?,
 	onClosed: (() -> ())?,
+	-- false pour une table privée : pas de bots automatiques, le créateur lance la partie (startNow)
+	autoFill: boolean?,
 }
 
 export type GameTable = {
 	addPlayer: (player: PlayerHandle, userId: number, name: string) -> boolean,
-	removePlayer: (userId: number) -> (),
+	-- permanent = départ volontaire : un bot prend la place sans la réserver
+	removePlayer: (userId: number, permanent: boolean?) -> (),
+	-- lance la partie tout de suite, places vides complétées par des bots (en attente uniquement)
+	startNow: () -> boolean,
 	hasReservedSeat: (userId: number) -> boolean,
 	isJoinable: () -> boolean,
 	-- payload vient du client : non fiable
@@ -508,7 +513,7 @@ function GameService.new(deps: Deps): GameTable
 		elseif humans == playerCount then
 			startMatch()
 		else
-			if timers.fill == nil then
+			if deps.autoFill ~= false and timers.fill == nil then
 				setTimer("fill", settings.botFillSeconds, startMatch)
 			end
 			broadcast()
@@ -619,7 +624,7 @@ function GameService.new(deps: Deps): GameTable
 		return false
 	end
 
-	function gameTable.removePlayer(userId: number)
+	function gameTable.removePlayer(userId: number, permanent: boolean?)
 		local index = seatOf(userId)
 		if index == nil then
 			return
@@ -630,6 +635,19 @@ function GameService.new(deps: Deps): GameTable
 		if phase == "Waiting" then
 			seats[index] = emptySeat()
 			updateWaiting()
+			return
+		end
+		if permanent then
+			-- départ volontaire : la place devient un bot tout de suite
+			clearTimer(`reconnect{index}`)
+			makeBot(index)
+			if countHumans() == 0 then
+				close()
+			elseif phase == "Playing" and state and state.currentPlayer == index then
+				beginTurn()
+			else
+				broadcast()
+			end
 			return
 		end
 		if not seat.connected then
@@ -727,6 +745,14 @@ function GameService.new(deps: Deps): GameTable
 
 	function gameTable.getState(): TableState?
 		return state
+	end
+
+	function gameTable.startNow(): boolean
+		if phase ~= "Waiting" or countHumans() == 0 then
+			return false
+		end
+		startMatch()
+		return true
 	end
 
 	gameTable.close = close
