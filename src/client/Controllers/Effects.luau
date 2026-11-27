@@ -1,26 +1,136 @@
 --!strict
--- Points d'accroche pour les sons et les effets. Vides en v1 : à remplir à l'étape effets
--- (sons, claquement, tremblement de caméra), avec une option pour les désactiver.
+-- Sons et effets branchés sur les points d'accroche de GameClient.
+-- SoundIds vides dans EffectsConfig : rien n'est joué, sans erreur.
+-- Tout est coupable depuis les réglages (animations/secousse, sons).
 
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
+
+local ClientSettings = require(script.Parent.ClientSettings)
+local EffectsConfig = require(script.Parent.EffectsConfig)
 local GameClient = require(script.Parent.GameClient)
 
-local Effects: GameClient.Hooks = {
-	-- TODO : bruit de mélange des dominos
-	onDeal = function(_roundNumber: number) end,
-	-- TODO : petit signal quand c'est mon tour
-	onTurnStart = function(_seat: number, _isMine: boolean) end,
-	-- TODO : claquement du domino + tremblement de caméra
-	onTilePlaced = function(_seat: number, _tileId: number, _side: GameClient.Side?, _isMine: boolean) end,
-	-- TODO : toc toc sur la table
-	onPass = function(_seat: number, _isMine: boolean) end,
-	-- TODO : annonce « boudé » avant le passage automatique
-	onBoude = function() end,
-	-- TODO : léger refus visuel sur le domino
-	onInvalidTap = function(_tileId: number) end,
-	-- TODO : son de fin de manche
-	onRoundEnd = function(_result: GameClient.RoundResult, _iWon: boolean) end,
-	-- TODO : fin de partie, cochon
-	onMatchEnd = function(_result: GameClient.MatchResult, _iWon: boolean, _iAmCochon: boolean) end,
+export type Effects = {
+	hooks: GameClient.Hooks,
+	-- appelé par TableView quand un domino touche la table (fin de l'animation)
+	onTileLanded: (isMine: boolean) -> (),
+	-- cadre de l'interface secoué au claquer
+	setShakeTarget: (target: GuiObject) -> (),
 }
+
+local Effects = {}
+
+function Effects.new(settings: ClientSettings.Settings): Effects
+	local folder = Instance.new("Folder")
+	folder.Name = "DominoSounds"
+	folder.Parent = SoundService
+
+	local sounds: { [EffectsConfig.SoundName]: Sound } = {}
+	for name, id in EffectsConfig.SOUND_IDS do
+		local assetId = EffectsConfig.toAssetId(id)
+		if assetId then
+			local sound = Instance.new("Sound")
+			sound.Name = name
+			sound.SoundId = assetId
+			sound.Volume = EffectsConfig.SOUND_VOLUME
+			sound.Parent = folder
+			sounds[name] = sound
+		elseif id ~= "" then
+			warn(`[Domino] SoundId ignoré pour « {name} » : {id}`)
+		end
+	end
+
+	local function play(name: EffectsConfig.SoundName)
+		if not settings.get().soundEnabled then
+			return
+		end
+		local sound = sounds[name]
+		if sound then
+			sound:Play()
+		end
+	end
+
+	local shakeTarget: GuiObject? = nil
+	local shakeConnection: RBXScriptConnection? = nil
+	local random = Random.new()
+
+	local function stopShake()
+		local connection = shakeConnection
+		shakeConnection = nil
+		if connection then
+			connection:Disconnect()
+		end
+		if shakeTarget then
+			shakeTarget.Position = UDim2.new()
+		end
+	end
+
+	-- Secousse amortie de l'interface (désactivée avec les animations ou au niveau "off").
+	local function shake()
+		local values = settings.get()
+		local amplitude: number = EffectsConfig.SHAKE_PIXELS[values.shakeLevel] or 0
+		local target = shakeTarget
+		if not values.effectsEnabled or amplitude <= 0 or target == nil then
+			return
+		end
+		stopShake()
+		local elapsed = 0
+		shakeConnection = RunService.RenderStepped:Connect(function(deltaTime: number)
+			elapsed += deltaTime
+			if elapsed >= EffectsConfig.SHAKE_SECONDS then
+				stopShake()
+				return
+			end
+			local strength = amplitude * (1 - elapsed / EffectsConfig.SHAKE_SECONDS)
+			target.Position = UDim2.fromOffset(random:NextNumber(-1, 1) * strength, random:NextNumber(-1, 1) * strength)
+		end)
+	end
+
+	settings.onChanged(function(values: ClientSettings.Values)
+		if not values.effectsEnabled or values.shakeLevel == "off" then
+			stopShake()
+		end
+	end)
+
+	local hooks: GameClient.Hooks = {
+		onDeal = function(_roundNumber: number)
+			play("deal")
+		end,
+		onTurnStart = function(_seat: number, isMine: boolean)
+			if isMine then
+				play("myTurn")
+			end
+		end,
+		-- le claquement est joué à l'atterrissage (onTileLanded)
+		onTilePlaced = function(_seat: number, _tileId: number, _side: GameClient.Side?, _isMine: boolean) end,
+		onPass = function(_seat: number, _isMine: boolean)
+			play("tocToc")
+		end,
+		-- TODO : annonce « boudé » ; le toc toc est joué au passage (onPass)
+		onBoude = function() end,
+		onInvalidTap = function(_tileId: number)
+			play("invalid")
+		end,
+		onRoundEnd = function(result: GameClient.RoundResult, iWon: boolean)
+			if result.winner ~= nil then
+				play(if iWon then "roundWin" else "roundLose")
+			end
+		end,
+		onMatchEnd = function(_result: GameClient.MatchResult, iWon: boolean, iAmCochon: boolean)
+			play(if iWon then "matchWin" elseif iAmCochon then "cochon" else "roundLose")
+		end,
+	}
+
+	return {
+		hooks = hooks,
+		onTileLanded = function(_isMine: boolean)
+			play("clack")
+			shake()
+		end,
+		setShakeTarget = function(target: GuiObject)
+			shakeTarget = target
+		end,
+	}
+end
 
 return Effects

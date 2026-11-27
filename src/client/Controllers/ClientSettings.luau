@@ -1,0 +1,90 @@
+--!strict
+-- Réglages du joueur (effets, secousse, sons). Aucun require ni API Roblox (testé sous Lune).
+-- TODO (étape sauvegarde) : conserver ces choix avec DataService.
+
+export type ShakeLevel = "strong" | "soft" | "off"
+
+export type Values = {
+	effectsEnabled: boolean, -- animations de pose et secousse
+	shakeLevel: ShakeLevel,
+	soundEnabled: boolean,
+}
+
+export type Settings = {
+	get: () -> Values,
+	setEffectsEnabled: (enabled: boolean) -> (),
+	setShakeLevel: (level: ShakeLevel) -> (),
+	setSoundEnabled: (enabled: boolean) -> (),
+	-- renvoie une fonction pour se désabonner
+	onChanged: (callback: (values: Values) -> ()) -> () -> (),
+}
+
+local ClientSettings = {}
+
+ClientSettings.DEFAULTS = table.freeze({
+	effectsEnabled = true,
+	shakeLevel = "soft",
+	soundEnabled = true,
+} :: Values)
+
+local SHAKE_CYCLE: { ShakeLevel } = { "strong", "soft", "off" }
+
+-- Niveau suivant pour un bouton qui fait défiler les choix.
+function ClientSettings.nextShakeLevel(level: ShakeLevel): ShakeLevel
+	local index = table.find(SHAKE_CYCLE, level) or 0
+	return SHAKE_CYCLE[index % #SHAKE_CYCLE + 1]
+end
+
+function ClientSettings.new(initial: Values?): Settings
+	local base = initial or ClientSettings.DEFAULTS
+	local values: Values = {
+		effectsEnabled = base.effectsEnabled,
+		shakeLevel = base.shakeLevel,
+		soundEnabled = base.soundEnabled,
+	}
+	local listeners: { (values: Values) -> () } = {}
+
+	local function snapshot(): Values
+		return table.freeze(table.clone(values))
+	end
+
+	local function changed()
+		local current = snapshot()
+		for _, listener in table.clone(listeners) do
+			listener(current)
+		end
+	end
+
+	return {
+		get = snapshot,
+		setEffectsEnabled = function(enabled: boolean)
+			if values.effectsEnabled ~= enabled then
+				values.effectsEnabled = enabled
+				changed()
+			end
+		end,
+		setShakeLevel = function(level: ShakeLevel)
+			if values.shakeLevel ~= level then
+				values.shakeLevel = level
+				changed()
+			end
+		end,
+		setSoundEnabled = function(enabled: boolean)
+			if values.soundEnabled ~= enabled then
+				values.soundEnabled = enabled
+				changed()
+			end
+		end,
+		onChanged = function(callback: (values: Values) -> ()): () -> ()
+			table.insert(listeners, callback)
+			return function()
+				local index = table.find(listeners, callback)
+				if index then
+					table.remove(listeners, index)
+				end
+			end
+		end,
+	}
+end
+
+return ClientSettings

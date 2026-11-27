@@ -5,6 +5,9 @@
 
 local process = require("@lune/process")
 local BotAI = require("../src/shared/Bot/BotAI")
+local ChainLayout = require("../src/client/Controllers/ChainLayout")
+local ClientSettings = require("../src/client/Controllers/ClientSettings")
+local EffectsConfig = require("../src/client/Controllers/EffectsConfig")
 local GameClient = require("../src/client/Controllers/GameClient")
 local GameService = require("../src/server/GameService")
 local RulesConfig = require("../src/shared/Rules/RulesConfig")
@@ -48,6 +51,16 @@ local function play(t: Tile, side: GameClient.Side): Move
 end
 
 local PASS: Move = { kind = "pass" }
+
+local function handTile(model: GameClient.DisplayModel, a: number, b: number): GameClient.HandTileModel
+	local id = tile(a, b).id
+	for _, entry in model.hand do
+		if entry.id == id then
+			return entry
+		end
+	end
+	error(`domino {a}|{b} absent de la main`, 2)
+end
 
 -- Faux serveur ------------------------------------------------------------
 
@@ -125,6 +138,7 @@ type ViewOptions = {
 	yourSeat: number?,
 	hand: { Tile }?,
 	chain: { GameClient.PlacedTile }?,
+	chainAnchor: number?,
 	leftEnd: number?,
 	rightEnd: number?,
 	currentSeat: number?,
@@ -159,6 +173,7 @@ local function makeView(options: ViewOptions): ClientView
 		seats = seats,
 		yourHand = options.hand or { tile(2, 6), tile(5, 5), tile(0, 1) },
 		chain = options.chain or { { tileId = tile(2, 5).id, left = 2, right = 5 } },
+		chainAnchor = options.chainAnchor or (if options.chain and #options.chain == 0 then 0 else 1),
 		leftEnd = if options.chain then options.leftEnd else 2,
 		rightEnd = if options.chain then options.rightEnd else 5,
 		currentSeat = options.currentSeat,
@@ -222,9 +237,9 @@ test("mon tour : seuls les coups envoyés par le serveur sont jouables", functio
 	h.client.onGameState(myTurnView())
 	local model = assert(h.model, "modèle")
 	expect(model.isMyTurn, true, "mon tour")
-	expect(model.hand[1].playable, true, "2|6")
-	expect(model.hand[2].playable, true, "5|5")
-	expect(model.hand[3].playable, false, "0|1")
+	expect(handTile(model, 2, 6).playable, true, "2|6")
+	expect(handTile(model, 5, 5).playable, true, "5|5")
+	expect(handTile(model, 0, 1).playable, false, "0|1")
 	expect(model.canPass, false, "pas de bouton Passer")
 	expect(h.client.getStatusText(100), "À toi de jouer · 15 s", "statut")
 	expect(h.client.tapTile(tile(0, 1).id), "invalid", "domino injouable")
@@ -241,7 +256,7 @@ test("aucune règle côté client : il suit legalMoves, même inattendu", functi
 	local h = newClientHarness()
 	-- 0|1 ne correspond à aucun bout, mais le serveur décide
 	h.client.onGameState(makeView({ currentSeat = 1, legalMoves = { play(tile(0, 1), "right") } }))
-	expect((assert(h.model, "modèle")).hand[3].playable, true, "0|1 jouable")
+	expect(handTile(assert(h.model, "modèle"), 0, 1).playable, true, "0|1 jouable")
 	expect(h.client.tapTile(tile(2, 6).id), "invalid", "2|6 refusé")
 	expect(h.client.tapTile(tile(0, 1).id), "sent", "0|1 envoyé")
 	expect(h.sent[1].side, "right", "côté du serveur")
@@ -252,7 +267,7 @@ test("verrou : un envoi par tour, levé par la vue suivante ou après 2 s", func
 	h.client.onGameState(myTurnView())
 	expect(h.client.tapTile(tile(2, 6).id), "sent", "premier clic")
 	expect((assert(h.model, "modèle")).waitingForServer, true, "attente serveur")
-	expect((assert(h.model, "modèle")).hand[2].playable, false, "plus rien de jouable")
+	expect(handTile(assert(h.model, "modèle"), 5, 5).playable, false, "plus rien de jouable")
 	expect(h.client.tapTile(tile(5, 5).id), "ignored", "second clic")
 	h.clock.advance(REQUEST_TIMEOUT + 0.1) -- le serveur n'a pas répondu
 	expect(h.client.tapTile(tile(5, 5).id), "sent", "après le délai")
@@ -279,7 +294,7 @@ test("domino posable aux deux bouts : choix du côté", function()
 	local choice = assert((assert(h.model, "modèle")).sideChoice, "choix affiché")
 	expect(choice.leftEnd, 2, "bout gauche")
 	expect(choice.rightEnd, 5, "bout droit")
-	expect((assert(h.model, "modèle")).hand[1].selected, true, "domino sélectionné")
+	expect(handTile(assert(h.model, "modèle"), 2, 5).selected, true, "domino sélectionné")
 	expect(#h.sent, 0, "rien envoyé")
 	expect(h.client.tapTile(t.id), "cancelled", "second clic annule")
 	expect(h.client.tapTile(t.id), "choose", "nouveau choix")
@@ -452,6 +467,279 @@ test("fin de manche, manche nulle, fin de partie : bandeaux et accroches", funct
 	expect(hasHook(h, "matchEnd:2:false:true"), 1, "accroche partie (je suis cochon)")
 	expect(hasHook(h, "roundEnd:2:false"), 2, "dernière manche signalée aussi")
 	expect(model.opponents[1].score, 3, "score affiché")
+end)
+
+print("Habillage")
+
+test("main triée : jouables d'abord, puis du plus lourd au plus léger", function()
+	local h = newClientHarness()
+	local hand = { tile(0, 1), tile(2, 6), tile(5, 5), tile(1, 1), tile(3, 5), tile(0, 0) }
+	local function order(): string
+		local names: { string } = {}
+		for _, entry in (assert(h.model, "modèle")).hand do
+			table.insert(names, `{entry.a}|{entry.b}`)
+		end
+		return table.concat(names, " ")
+	end
+	h.client.onGameState(makeView({ hand = hand, currentSeat = 2 }))
+	expect(order(), "5|5 2|6 3|5 1|1 0|1 0|0", "hors de mon tour")
+	h.client.onGameState(makeView({
+		hand = hand,
+		currentSeat = 1,
+		legalMoves = { play(tile(0, 1), "right"), play(tile(1, 1), "left") },
+	}))
+	expect(order(), "1|1 0|1 5|5 2|6 3|5 0|0", "à mon tour")
+end)
+
+test("dernier domino posé et ancre de la chaîne transmis à l'affichage", function()
+	local h = newClientHarness()
+	h.client.onGameState(makeView({
+		currentSeat = 1,
+		chain = { { tileId = tile(1, 2).id, left = 1, right = 2 }, { tileId = tile(2, 5).id, left = 2, right = 5 } },
+		chainAnchor = 2,
+		leftEnd = 1,
+		rightEnd = 5,
+		lastAction = { player = 3, kind = "play", tileId = tile(1, 2).id, side = "left" },
+	}))
+	local model = assert(h.model, "modèle")
+	expect(model.chainAnchor, 2, "ancre")
+	expect(model.lastPlacedTileId, tile(1, 2).id, "domino posé")
+	expect(model.lastPlacedSeat, 3, "posé par")
+	expect(model.lastPlacedSide, "left", "côté")
+	h.client.onGameState(makeView({ currentSeat = 2, lastAction = { player = 1, kind = "pass" } }))
+	expect((assert(h.model, "modèle")).lastPlacedTileId, nil, "rien de posé après un passage")
+end)
+
+-- Chaînes réelles : chaque étape de parties jouées au hasard par le moteur.
+type ChainSample = { chain: { ChainLayout.PlacedTile }, anchor: number }
+
+local function realChains(count: number): { ChainSample }
+	local samples: { ChainSample } = {}
+	local rng = makeRng(2024)
+	local deck = TileDefs.createDeck(6)
+	while #samples < count do
+		local config = RulesConfig.get()
+		config.playerCount = if #samples % 3 == 0 then 4 else 3
+		local state = RulesEngine.newMatch(config, deck, rng)
+		while state.phase == "Playing" and #samples < count do
+			local moves = RulesEngine.getLegalMoves(state)
+			state = RulesEngine.applyMove(state, moves[rng(1, #moves)])
+			local openingId: number? = nil
+			for _, entry in state.history do
+				if entry.kind == "play" then
+					openingId = entry.tileId
+					break
+				end
+			end
+			for index, placed in state.chain do
+				if placed.tileId == openingId then
+					table.insert(samples, { chain = table.clone(state.chain), anchor = index })
+				end
+			end
+		end
+	end
+	return samples
+end
+
+type Half = { x: number, y: number, value: number }
+
+-- Points de contact d'un domino : ses deux moitiés, ou son centre pour un double
+-- (posé en travers, ses deux moitiés sont à égale distance du voisin).
+local function halvesOf(laid: ChainLayout.LaidTile): { Half }
+	if laid.first == laid.second then
+		return { { x = laid.x, y = laid.y, value = laid.first } }
+	end
+	if laid.vertical then
+		return {
+			{ x = laid.x, y = laid.y - laid.height / 4, value = laid.first },
+			{ x = laid.x, y = laid.y + laid.height / 4, value = laid.second },
+		}
+	end
+	return {
+		{ x = laid.x - laid.width / 4, y = laid.y, value = laid.first },
+		{ x = laid.x + laid.width / 4, y = laid.y, value = laid.second },
+	}
+end
+
+local EPSILON = 0.01
+-- zone de chaîne d'un téléphone en paysage, d'une tablette, d'un PC
+local FITTING_AREAS = { { 509, 168 }, { 700, 260 }, { 1100, 420 } }
+local TINY_AREA = { 300, 100 }
+
+local function checkLayout(sample: ChainSample, width: number, height: number, mustFit: boolean): boolean
+	local chain = sample.chain
+	local layout = ChainLayout.layout(chain, sample.anchor, width, height)
+	expect(#layout.tiles, #chain, "nombre de dominos")
+	if mustFit then
+		assert(layout.fits, `chaîne de {#chain} dominos trop grande pour {width}x{height}`)
+	end
+
+	for index, laid in layout.tiles do
+		local placed = chain[index]
+		expect(laid.tileId, placed.tileId, "ordre")
+		local sameValues = (laid.first == placed.left and laid.second == placed.right)
+			or (laid.first == placed.right and laid.second == placed.left)
+		assert(sameValues, "valeurs affichées différentes du domino")
+		if layout.fits then
+			assert(
+				laid.x - laid.width / 2 >= -EPSILON and laid.x + laid.width / 2 <= width + EPSILON,
+				"sort en largeur"
+			)
+			assert(
+				laid.y - laid.height / 2 >= -EPSILON and laid.y + laid.height / 2 <= height + EPSILON,
+				"sort en hauteur"
+			)
+		end
+	end
+
+	-- aucun chevauchement
+	for i = 1, #layout.tiles do
+		local a = layout.tiles[i]
+		for j = i + 1, #layout.tiles do
+			local b = layout.tiles[j]
+			local overlapX = math.min(a.x + a.width / 2, b.x + b.width / 2)
+				- math.max(a.x - a.width / 2, b.x - b.width / 2)
+			local overlapY = math.min(a.y + a.height / 2, b.y + b.height / 2)
+				- math.max(a.y - a.height / 2, b.y - b.height / 2)
+			assert(overlapX <= EPSILON or overlapY <= EPSILON, `dominos {i} et {j} se chevauchent`)
+		end
+	end
+
+	-- dominos voisins : les moitiés qui se touchent portent la même valeur
+	for i = 1, #chain - 1 do
+		local shared = chain[i].right
+		local best = math.huge
+		local bestA: Half? = nil
+		local bestB: Half? = nil
+		for _, halfA in halvesOf(layout.tiles[i]) do
+			for _, halfB in halvesOf(layout.tiles[i + 1]) do
+				local distance = math.sqrt((halfA.x - halfB.x) ^ 2 + (halfA.y - halfB.y) ^ 2)
+				if distance < best then
+					best, bestA, bestB = distance, halfA, halfB
+				end
+			end
+		end
+		local touchA, touchB = assert(bestA, "moitié"), assert(bestB, "moitié")
+		assert(
+			touchA.value == shared and touchB.value == shared,
+			`raccord {i}-{i + 1} : {touchA.value} contre {touchB.value}, attendu {shared}`
+		)
+		assert(best <= layout.unit * 1.75 + EPSILON, `dominos {i} et {i + 1} trop éloignés`)
+	end
+	return layout.fits
+end
+
+test("chaîne vide ou ouverture seule : au centre", function()
+	expect(#ChainLayout.layout({}, 0, 500, 200).tiles, 0, "chaîne vide")
+	local single = ChainLayout.layout({ { tileId = 7, left = 3, right = 4 } }, 1, 500, 200)
+	expect(single.tiles[1].x, 250, "centre x")
+	expect(single.tiles[1].y, 100, "centre y")
+	expect(single.tiles[1].vertical, false, "à l'horizontale")
+	local double = ChainLayout.layout({ { tileId = 8, left = 6, right = 6 } }, 1, 500, 200)
+	expect(double.tiles[1].vertical, true, "double en travers")
+end)
+
+local SAMPLES = realChains(2500)
+
+test("serpentin : 2500 chaînes réelles, tout tient, rien ne se chevauche, raccords justes", function()
+	local longest = 0
+	local smallestUnit = math.huge
+	for _, sample in SAMPLES do
+		longest = math.max(longest, #sample.chain)
+		for _, area in FITTING_AREAS do
+			checkLayout(sample, area[1], area[2], true)
+		end
+		local phone = FITTING_AREAS[1]
+		smallestUnit = math.min(smallestUnit, ChainLayout.layout(sample.chain, sample.anchor, phone[1], phone[2]).unit)
+	end
+	assert(longest >= 20, `chaînes trop courtes pour le test ({longest})`)
+	print(
+		`         (chaîne la plus longue : {longest} dominos ; sur téléphone, plus petit domino : {smallestUnit * 2}x{smallestUnit} px)`
+	)
+end)
+
+test("zone minuscule : pas d'erreur, raccords toujours justes", function()
+	local overflow = 0
+	for _, sample in SAMPLES do
+		if not checkLayout(sample, TINY_AREA[1], TINY_AREA[2], false) then
+			overflow += 1
+		end
+	end
+	print(`         ({overflow} chaînes sur {#SAMPLES} débordent d'une zone de 300x100)`)
+end)
+
+test("la chaîne tourne : une chaîne longue occupe plusieurs rangées", function()
+	local sample: ChainSample? = nil
+	for _, candidate in SAMPLES do
+		if #candidate.chain >= 18 then
+			sample = candidate
+			break
+		end
+	end
+	local chosen = assert(sample, "chaîne longue")
+	local layout = ChainLayout.layout(chosen.chain, chosen.anchor, 509, 168)
+	local rows: { [number]: boolean } = {}
+	local count = 0
+	for _, laid in layout.tiles do
+		local key = math.floor(laid.y + 0.5)
+		if not rows[key] then
+			rows[key] = true
+			count += 1
+		end
+	end
+	assert(count >= 3, `une seule rangée pour {#chosen.chain} dominos`)
+end)
+
+print("Réglages et sons")
+
+test("réglages : valeurs par défaut, changements notifiés une fois, désabonnement", function()
+	local settings = ClientSettings.new()
+	expect(settings.get().effectsEnabled, true, "effets par défaut")
+	expect(settings.get().shakeLevel, "soft", "secousse par défaut")
+	expect(settings.get().soundEnabled, true, "sons par défaut")
+	local calls = 0
+	local unsubscribe = settings.onChanged(function()
+		calls += 1
+	end)
+	settings.setEffectsEnabled(false)
+	settings.setEffectsEnabled(false)
+	expect(calls, 1, "une notification")
+	expect(settings.get().effectsEnabled, false, "effets coupés")
+	settings.setShakeLevel("off")
+	settings.setSoundEnabled(false)
+	expect(calls, 3, "trois notifications")
+	unsubscribe()
+	settings.setSoundEnabled(true)
+	expect(calls, 3, "plus de notification")
+	local frozen = pcall(function()
+		(settings.get() :: any).soundEnabled = false
+	end)
+	expect(frozen, false, "copie en lecture seule")
+end)
+
+test("secousse : forte -> douce -> aucune -> forte", function()
+	expect(ClientSettings.nextShakeLevel("strong"), "soft", "forte")
+	expect(ClientSettings.nextShakeLevel("soft"), "off", "douce")
+	expect(ClientSettings.nextShakeLevel("off"), "strong", "aucune")
+	for _, level in { "strong", "soft", "off" } do
+		assert((EffectsConfig.SHAKE_PIXELS :: any)[level] ~= nil, `amplitude manquante pour {level}`)
+	end
+end)
+
+test("SoundIds : vides ignorés, numéros acceptés, le reste refusé", function()
+	expect(EffectsConfig.toAssetId(""), nil, "vide")
+	expect(EffectsConfig.toAssetId("   "), nil, "espaces")
+	expect(EffectsConfig.toAssetId("123456"), "rbxassetid://123456", "numéro")
+	expect(EffectsConfig.toAssetId(" 42 "), "rbxassetid://42", "numéro avec espaces")
+	expect(EffectsConfig.toAssetId("rbxassetid://987"), "rbxassetid://987", "identifiant complet")
+	expect(EffectsConfig.toAssetId("abc"), nil, "texte")
+	expect(EffectsConfig.toAssetId("http://example.com/son.mp3"), nil, "lien externe")
+end)
+
+test("config des sons : chaque valeur est vide ou un identifiant valide", function()
+	for name, id in EffectsConfig.SOUND_IDS do
+		assert(id == "" or EffectsConfig.toAssetId(id) ~= nil, `SoundId invalide pour {name} : {id}`)
+	end
 end)
 
 print(`\n{passed} réussis, {failed} échoués`)

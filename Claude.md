@@ -33,8 +33,9 @@ src/
   client/
     Main.client.luau
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
-                  TableView.luau, HandUI.luau, DominoTile.luau (affichage),
-                  Effects.luau (accroches sons/effets), QuickChatWheel.luau
+                  ChainLayout.luau, ClientSettings.luau, EffectsConfig.luau (purs, testés sous Lune),
+                  TableView.luau, HandUI.luau, DominoTile.luau, MadrasBackground.luau (affichage),
+                  Effects.luau (sons + secousse, SoundIds dans EffectsConfig), QuickChatWheel.luau
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)

@@ -112,6 +112,21 @@ local function checkView(h: Harness, client: FakeClient, view: ClientView)
 	end
 	scanForeign(raw, foreign)
 
+	-- chainAnchor désigne bien le domino d'ouverture
+	if #view.chain == 0 then
+		assert(view.chainAnchor == 0, "chainAnchor sans chaîne")
+	else
+		local openingId: number? = nil
+		for _, entry in state.history do
+			if entry.kind == "play" then
+				openingId = entry.tileId
+				break
+			end
+		end
+		local anchored = view.chain[view.chainAnchor]
+		assert(anchored ~= nil and anchored.tileId == openingId, "chainAnchor ne désigne pas l'ouverture")
+	end
+
 	if view.phase == "Playing" and view.currentSeat == seat then
 		assert(#view.legalMoves > 0, "aucun coup proposé à son tour")
 		local now = h.clock.now()

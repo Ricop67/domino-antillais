@@ -63,6 +63,7 @@ export type ClientView = {
 	seats: { SeatView },
 	yourHand: { Tile },
 	chain: { PlacedTile },
+	chainAnchor: number, -- index du domino d'ouverture dans chain (0 si vide)
 	leftEnd: number?,
 	rightEnd: number?,
 	currentSeat: number?,
@@ -124,9 +125,13 @@ export type DisplayModel = {
 	hand: { HandTileModel },
 	opponents: { OpponentModel },
 	chain: { PlacedTile },
+	chainAnchor: number,
 	leftEnd: number?,
 	rightEnd: number?,
+	-- dernier domino posé (pour l'animation de pose)
 	lastPlacedSide: Side?,
+	lastPlacedTileId: number?,
+	lastPlacedSeat: number?,
 	sideChoice: SideChoice?,
 	banner: string?,
 	roundNumber: number,
@@ -274,13 +279,34 @@ local function emptyModel(): DisplayModel
 		hand = {},
 		opponents = {},
 		chain = {},
+		chainAnchor = 0,
 		leftEnd = nil,
 		rightEnd = nil,
 		lastPlacedSide = nil,
+		lastPlacedTileId = nil,
+		lastPlacedSeat = nil,
 		sideChoice = nil,
 		banner = "Connexion…",
 		roundNumber = 0,
 	}
+end
+
+-- Main triée : jouables d'abord, puis du plus lourd au plus léger.
+local function sortHand(hand: { HandTileModel })
+	table.sort(hand, function(x, y)
+		if x.playable ~= y.playable then
+			return x.playable
+		end
+		local totalX, totalY = x.a + x.b, y.a + y.b
+		if totalX ~= totalY then
+			return totalX > totalY
+		end
+		local highX, highY = math.max(x.a, x.b), math.max(y.a, y.b)
+		if highX ~= highY then
+			return highX > highY
+		end
+		return x.id < y.id
+	end)
 end
 
 function GameClient.new(deps: Deps): GameClient
@@ -314,6 +340,7 @@ function GameClient.new(deps: Deps): GameClient
 				selected = sideChoice == tile.id,
 			})
 		end
+		sortHand(hand)
 
 		local opponents: { OpponentModel } = {}
 		local positions = POSITIONS[v.playerCount] or {}
@@ -349,9 +376,12 @@ function GameClient.new(deps: Deps): GameClient
 			hand = hand,
 			opponents = opponents,
 			chain = v.chain,
+			chainAnchor = v.chainAnchor,
 			leftEnd = v.leftEnd,
 			rightEnd = v.rightEnd,
 			lastPlacedSide = if last and last.kind == "play" then last.side else nil,
+			lastPlacedTileId = if last and last.kind == "play" then last.tileId else nil,
+			lastPlacedSeat = if last and last.kind == "play" then last.player else nil,
 			sideChoice = choice,
 			banner = bannerOf(v),
 			roundNumber = v.roundNumber,

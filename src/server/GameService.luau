@@ -145,6 +145,7 @@ export type ClientView = {
 	seats: { SeatView },
 	yourHand: { Tile },
 	chain: { PlacedTile },
+	chainAnchor: number, -- index du domino d'ouverture dans chain (0 si vide)
 	leftEnd: number?,
 	rightEnd: number?,
 	currentSeat: number?,
@@ -239,6 +240,24 @@ end
 
 local function copyMove(move: Move): Move
 	return { kind = move.kind, tileId = move.tileId, side = move.side }
+end
+
+-- Index du domino d'ouverture : 1 + nombre de dominos posés à gauche après lui.
+local function chainAnchorOf(state: TableState): number
+	if #state.chain == 0 then
+		return 0
+	end
+	local anchor = 1
+	local first = true
+	for _, entry in state.history do
+		if entry.kind == "play" then
+			if not first and entry.side == "left" then
+				anchor += 1
+			end
+			first = false
+		end
+	end
+	return anchor
 end
 
 function GameService.new(deps: Deps): GameTable
@@ -358,6 +377,7 @@ function GameService.new(deps: Deps): GameTable
 			seats = seatViews,
 			yourHand = yourHand,
 			chain = chain,
+			chainAnchor = if s then chainAnchorOf(s) else 0,
 			leftEnd = if s then s.leftEnd else nil,
 			rightEnd = if s then s.rightEnd else nil,
 			currentSeat = if s and phase == "Playing" then s.currentPlayer else nil,
