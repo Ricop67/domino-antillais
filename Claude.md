@@ -49,6 +49,10 @@ src/
                   même interface, choisie par le réglage Affichage), HandUI.luau, DominoTile.luau, MadrasBackground.luau,
                   Effects.luau (sons + secousse + voix de tchatche, SoundIds dans EffectsConfig),
                   QuickChatWheel.luau (roue de tchatche ; bulles affichées par TableView)
+tools/
+  generate_sounds.py (sons originaux du jeu, synthétisés : python tools/generate_sounds.py)
+assets/
+  sounds/         (WAV générés, à importer dans Roblox ; identifiants dans EffectsConfig.SOUND_IDS)
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)
