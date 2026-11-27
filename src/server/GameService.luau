@@ -176,7 +176,8 @@ export type Deps = {
 	send: (player: PlayerHandle, view: ClientView) -> (),
 	settings: Settings?,
 	-- siège -> userId des humains encore assis (pour les stats)
-	onMatchEnd: ((result: MatchResult, seatUserIds: { [number]: number }) -> ())?,
+	-- scores = manches gagnées par siège
+	onMatchEnd: ((result: MatchResult, seatUserIds: { [number]: number }, scores: { number }) -> ())?,
 	onClosed: (() -> ())?,
 	-- false pour une table privée : pas de bots automatiques, le créateur lance la partie (startNow)
 	autoFill: boolean?,
@@ -563,7 +564,7 @@ function GameService.new(deps: Deps): GameTable
 			broadcast()
 			local onMatchEnd = deps.onMatchEnd
 			if onMatchEnd and newState.matchResult then
-				onMatchEnd(newState.matchResult, seatUserIds())
+				onMatchEnd(newState.matchResult, seatUserIds(), table.clone(newState.scores))
 			end
 			setTimer("phase", settings.matchEndSeconds, finishMatch)
 		end

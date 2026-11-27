@@ -1,0 +1,130 @@
+--!strict
+-- Données du joueur côté client : pièces et stats à afficher, réglages sauvegardés.
+-- Aucun require ni API Roblox (testé sous Lune) : les réglages et l'envoi sont injectés.
+
+-- Types recopiés de server/PlayerStats et client/ClientSettings.
+export type ViewMode = "3d" | "2d"
+export type ShakeLevel = "strong" | "soft" | "off"
+
+export type SettingsValues = {
+	viewMode: ViewMode,
+	viewModeChosen: boolean,
+	effectsEnabled: boolean,
+	shakeLevel: ShakeLevel,
+	soundEnabled: boolean,
+}
+
+export type Stats = {
+	matchesPlayed: number,
+	matchesWon: number,
+	roundsWon: number,
+	cochonsInflicted: number,
+	cochonsSuffered: number,
+	capots: number,
+}
+
+export type PublicData = {
+	coins: number,
+	stats: Stats,
+	settings: SettingsValues,
+	gained: number?,
+}
+
+export type SettingsApi = {
+	get: () -> SettingsValues,
+	setViewMode: (mode: ViewMode, byPlayer: boolean) -> (),
+	setEffectsEnabled: (enabled: boolean) -> (),
+	setShakeLevel: (level: ShakeLevel) -> (),
+	setSoundEnabled: (enabled: boolean) -> (),
+	onChanged: (callback: (values: SettingsValues) -> ()) -> () -> (),
+}
+
+export type Deps = {
+	settings: SettingsApi,
+	sendSettings: (values: SettingsValues) -> (),
+	schedule: (seconds: number, callback: () -> ()) -> () -> (),
+	onSummary: (text: string) -> (), -- ligne affichée dans le menu
+	onGain: (coins: number) -> (), -- pièces gagnées à la fin d'une partie
+}
+
+export type PlayerDataClient = {
+	onPlayerData: (data: PublicData) -> (),
+	getSummary: () -> string,
+}
+
+local PlayerDataClient = {}
+
+PlayerDataClient.SAVE_DELAY_SECONDS = 1.5 -- regroupe les clics successifs dans les réglages
+
+local function plural(count: number, singular: string, pluralForm: string): string
+	return `{count} {if count > 1 then pluralForm else singular}`
+end
+
+function PlayerDataClient.summaryOf(data: PublicData?): string
+	if data == nil then
+		return "Chargement de tes données…"
+	end
+	local stats = data.stats
+	return `{plural(data.coins, "pièce", "pièces")} · {plural(stats.matchesWon, "victoire", "victoires")} · {plural(
+		stats.capots,
+		"capot",
+		"capots"
+	)}`
+end
+
+function PlayerDataClient.new(deps: Deps): PlayerDataClient
+	local settings = deps.settings
+	local data: PublicData? = nil
+	local applying = false
+	local cancelSave: (() -> ())? = nil
+
+	local function scheduleSave()
+		local cancel = cancelSave
+		if cancel then
+			cancel()
+		end
+		cancelSave = deps.schedule(PlayerDataClient.SAVE_DELAY_SECONDS, function()
+			cancelSave = nil
+			deps.sendSettings(settings.get())
+		end)
+	end
+
+	-- Sauvegarde seulement après le chargement (sinon on écraserait les vrais réglages par ceux par défaut).
+	settings.onChanged(function()
+		if data ~= nil and not applying then
+			scheduleSave()
+		end
+	end)
+
+	local client = {} :: PlayerDataClient
+
+	function client.onPlayerData(newData: PublicData)
+		local firstLoad = data == nil
+		data = newData
+		if firstLoad then
+			applying = true
+			local saved = newData.settings
+			-- 2D/3D : seulement si le joueur l'avait choisi lui-même (sinon la détection de l'appareil décide)
+			if saved.viewModeChosen then
+				settings.setViewMode(saved.viewMode, true)
+			end
+			settings.setEffectsEnabled(saved.effectsEnabled)
+			settings.setShakeLevel(saved.shakeLevel)
+			settings.setSoundEnabled(saved.soundEnabled)
+			applying = false
+		end
+		local gained = newData.gained
+		if gained and gained > 0 then
+			deps.onGain(gained)
+		end
+		deps.onSummary(PlayerDataClient.summaryOf(newData))
+	end
+
+	function client.getSummary(): string
+		return PlayerDataClient.summaryOf(data)
+	end
+
+	return client
+end
+
+return PlayerDataClient

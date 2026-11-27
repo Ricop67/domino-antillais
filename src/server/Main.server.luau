@@ -10,8 +10,10 @@ local Remotes = require(Shared.Remotes)
 local RulesConfig = require(Shared.Rules.RulesConfig)
 local RulesEngine = require(Shared.Rules.RulesEngine)
 local TileDefs = require(Shared.Rules.TileDefs)
+local DataService = require(script.Parent.Services.DataService)
 local GameService = require(script.Parent.GameService)
 local Lobby = require(script.Parent.Lobby)
+local PlayerStats = require(script.Parent.PlayerStats)
 
 local BOT_LEVEL: GameService.BotLevel = "normal"
 local MAX_TABLES = 6 -- 4 à 6 tables par serveur (16 à 24 joueurs)
@@ -55,6 +57,7 @@ local lobby = Lobby.new({
 				Remotes.GameState:FireClient(player, view)
 			end,
 			onClosed = options.onClosed,
+			onMatchEnd = DataService.recordMatch,
 			autoFill = not options.isPrivate,
 		})
 	end,
@@ -66,7 +69,16 @@ local lobby = Lobby.new({
 	maxTables = MAX_TABLES,
 })
 
--- Requêtes invalides ignorées sans erreur (validation dans Lobby et GameService).
+-- Sauvegarde : chaque joueur reçoit ses propres données (pièces, stats, réglages).
+DataService.start(function(player: Player, data: PlayerStats.PublicData)
+	Remotes.PlayerData:FireClient(player, data)
+end)
+
+Remotes.SaveSettings.OnServerEvent:Connect(function(player: Player, payload: any)
+	DataService.saveSettings(player, payload)
+end)
+
+-- Requêtes invalides ignorées sans erreur (validation dans Lobby, GameService et DataService).
 Remotes.LobbyRequest.OnServerEvent:Connect(function(player: Player, payload: any)
 	lobby.handleRequest(player.UserId, payload)
 end)

@@ -7,12 +7,14 @@
 --   LobbyRequest  client -> serveur : { action: "play" | "createPrivate" | "start" | "leave" }
 --                                     ou { action: "joinPrivate", code: string }
 --   LobbyState    serveur -> client : LobbyState (voir server/Lobby) : menu ou assis, code privé, erreur
+--   PlayerData    serveur -> client : PublicData (voir server/PlayerStats) : SES pièces, stats et réglages
+--   SaveSettings  client -> serveur : réglages { viewMode, viewModeChosen, effectsEnabled, shakeLevel, soundEnabled }
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local FOLDER_NAME = "GameRemotes"
-local EVENT_NAMES = { "PlayMove", "Pass", "GameState", "LobbyRequest", "LobbyState" }
+local EVENT_NAMES = { "PlayMove", "Pass", "GameState", "LobbyRequest", "LobbyState", "PlayerData", "SaveSettings" }
 
 export type PlayRequest = {
 	tileId: number,
@@ -25,6 +27,8 @@ export type Remotes = {
 	GameState: RemoteEvent,
 	LobbyRequest: RemoteEvent,
 	LobbyState: RemoteEvent,
+	PlayerData: RemoteEvent,
+	SaveSettings: RemoteEvent,
 }
 
 local function createFolder(): Instance
@@ -56,6 +60,8 @@ local remotes: Remotes = {
 	GameState = getEvent("GameState"),
 	LobbyRequest = getEvent("LobbyRequest"),
 	LobbyState = getEvent("LobbyState"),
+	PlayerData = getEvent("PlayerData"),
+	SaveSettings = getEvent("SaveSettings"),
 }
 
 return remotes

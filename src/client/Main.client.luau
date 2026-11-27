@@ -15,6 +15,7 @@ local Effects = require(Controllers.Effects)
 local GameClient = require(Controllers.GameClient)
 local LobbyClient = require(Controllers.LobbyClient)
 local LobbyView = require(Controllers.LobbyView)
+local PlayerDataClient = require(Controllers.PlayerDataClient)
 local TableView = require(Controllers.TableView)
 
 -- mobile : pas de joystick ni d'inventaire par-dessus la main, écran en paysage
@@ -119,6 +120,21 @@ lobbyView = LobbyView.new(playerGui, {
 	end,
 })
 lobbyView.render(lobby.getModel())
+
+-- Données sauvegardées : réglages appliqués au chargement, pièces et victoires dans le menu.
+local playerData = PlayerDataClient.new({
+	settings = settings,
+	sendSettings = function(values: PlayerDataClient.SettingsValues)
+		Remotes.SaveSettings:FireServer(values)
+	end,
+	schedule = schedule,
+	onSummary = lobbyView.setProfileText,
+	onGain = function(coins: number)
+		view.showToast(`+{coins} pièces`)
+	end,
+})
+lobbyView.setProfileText(playerData.getSummary())
+Remotes.PlayerData.OnClientEvent:Connect(playerData.onPlayerData)
 
 Remotes.LobbyState.OnClientEvent:Connect(lobby.onLobbyState)
 Remotes.GameState.OnClientEvent:Connect(function(gameView: GameClient.ClientView)

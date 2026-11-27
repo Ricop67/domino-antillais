@@ -25,6 +25,7 @@ export type Actions = {
 
 export type LobbyView = {
 	render: (model: LobbyClient.LobbyModel) -> (),
+	setProfileText: (text: string) -> (),
 }
 
 local LobbyView = {}
@@ -126,8 +127,11 @@ function LobbyView.new(playerGui: PlayerGui, actions: Actions): LobbyView
 	)
 
 	local playButton =
-		newButton(card, "Jouer", PLAY_COLOR, UDim2.fromScale(0.5, 0.27), UDim2.fromScale(0.7, 0.17), PLAY_TEXT)
+		newButton(card, "Jouer", PLAY_COLOR, UDim2.fromScale(0.5, 0.25), UDim2.fromScale(0.7, 0.15), PLAY_TEXT)
 	playButton.Activated:Connect(actions.onPlay)
+
+	-- pièces et victoires (données sauvegardées)
+	local profileLabel = newLabel(card, "", UDim2.fromScale(0.5, 0.415), UDim2.fromScale(0.9, 0.06), GOLD)
 
 	newLabel(card, "Table privée entre amis", UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.9, 0.06), MUTED_TEXT)
 	local createButton =
@@ -203,7 +207,12 @@ function LobbyView.new(playerGui: PlayerGui, actions: Actions): LobbyView
 		startButton.Visible = model.canStart
 	end
 
-	return { render = render }
+	return {
+		render = render,
+		setProfileText = function(text: string)
+			profileLabel.Text = text
+		end,
+	}
 end
 
 return LobbyView

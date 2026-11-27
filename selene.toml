@@ -1,1 +1,3 @@
 std = "roblox"
+# Code externe, gardé tel quel
+exclude = ["src/server/Packages/*"]

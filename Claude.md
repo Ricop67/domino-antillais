@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d` et `lune run tests/lobby`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d`, `lune run tests/lobby` et `lune run tests/data`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -26,7 +26,10 @@ src/
     Main.server.luau   (branchement des RemoteEvents, création des tables)
     Lobby.luau         (salon : Jouer, tables privées avec code, quitter, reprise ; testable sous Lune)
     GameService.luau   (une table : sièges, tours, timer, bots, déconnexion ; dépendances injectées, testable sous Lune)
-    Services/  DataService.luau
+    PlayerStats.luau   (stats, pièces, validation des réglages ; pur, testé sous Lune)
+    Services/  DataService.luau (ProfileStore : chargement, verrou de session, sauvegarde)
+    Packages/  ProfileStore.luau (dépendance externe v1.0.3, Apache-2.0, NE PAS MODIFIER ;
+               exclue de stylua/selene ; licence dans ProfileStore-LICENSE.txt)
   shared/
     Rules/     RulesEngine.luau, RulesConfig.luau, TileDefs.luau
     Bot/       BotAI.luau
@@ -35,6 +38,7 @@ src/
     Main.client.luau
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
                   LobbyClient.luau (salon, testable sous Lune) + LobbyView.luau (menu, code privé),
+                  PlayerDataClient.luau (réglages sauvegardés, résumé pièces/victoires ; testable sous Lune),
                   ChainLayout.luau, TableLayout3D.luau, DeviceProfile.luau, ClientSettings.luau,
                   EffectsConfig.luau (purs, testés sous Lune),
                   TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,
@@ -47,6 +51,7 @@ tests/
   client.luau     (GameClient avec faux serveur + intégration avec GameService)
   table3d.luau    (chaîne sur le plateau 3D, dominos debout, cadrage caméra, choix 2D/3D)
   lobby.luau      (salon avec de vraies tables : Jouer, tables privées, quitter, reprise ; client du salon)
+  data.luau       (stats, pièces, validation des réglages, réglages sauvegardés côté client)
   lib/            (horloge virtuelle, hasard reproductible, chaînes réelles, projection caméra)
 
 ## Conventions Luau

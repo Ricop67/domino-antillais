@@ -1,0 +1,177 @@
+--!strict
+-- Données sauvegardées d'un joueur : stats, pièces, réglages. Calculs purs (testés sous Lune).
+-- Les pièces se gagnent en jouant et ne se misent JAMAIS sur une partie.
+-- Aucune API Roblox ni require ; DataService (ProfileStore) s'occupe de charger et sauvegarder.
+
+export type ViewMode = "3d" | "2d"
+export type ShakeLevel = "strong" | "soft" | "off"
+
+export type SavedSettings = {
+	viewMode: ViewMode,
+	viewModeChosen: boolean,
+	effectsEnabled: boolean,
+	shakeLevel: ShakeLevel,
+	soundEnabled: boolean,
+}
+
+export type Stats = {
+	matchesPlayed: number,
+	matchesWon: number,
+	roundsWon: number,
+	cochonsInflicted: number, -- adversaires laissés à 0 manche quand je gagne
+	cochonsSuffered: number,
+	capots: number,
+}
+
+export type ProfileData = {
+	coins: number,
+	stats: Stats,
+	settings: SavedSettings,
+}
+
+-- Résultat d'une partie pour un joueur.
+export type MatchInfo = {
+	won: boolean,
+	roundsWon: number,
+	isCochon: boolean,
+	cochonsInflicted: number,
+	capot: boolean,
+}
+
+-- Copie de RulesEngine.MatchResult (require impossible ici).
+export type MatchResult = {
+	winner: number,
+	cochons: { number },
+	capot: boolean,
+}
+
+-- Ce que le client reçoit (ses propres données uniquement).
+export type PublicData = {
+	coins: number,
+	stats: Stats,
+	settings: SavedSettings,
+	gained: number?, -- pièces gagnées à la dernière partie
+}
+
+local PlayerStats = {}
+
+-- Pièces gagnées en jouant (jamais misées).
+PlayerStats.REWARDS = table.freeze({
+	matchPlayed = 10,
+	matchWon = 40,
+	roundWon = 5,
+	capot = 30,
+})
+
+-- Nouvelle table à chaque appel (ProfileStore copie aussi le modèle).
+function PlayerStats.template(): ProfileData
+	return {
+		coins = 0,
+		stats = {
+			matchesPlayed = 0,
+			matchesWon = 0,
+			roundsWon = 0,
+			cochonsInflicted = 0,
+			cochonsSuffered = 0,
+			capots = 0,
+		},
+		settings = {
+			viewMode = "3d",
+			viewModeChosen = false,
+			effectsEnabled = true,
+			shakeLevel = "soft",
+			soundEnabled = true,
+		},
+	}
+end
+
+-- Résultat par joueur humain encore assis (siège -> userId), scores = manches gagnées par siège.
+function PlayerStats.matchInfos(
+	result: MatchResult,
+	seatUserIds: { [number]: number },
+	scores: { number }
+): { [number]: MatchInfo }
+	local infos: { [number]: MatchInfo } = {}
+	for seat, userId in seatUserIds do
+		local won = seat == result.winner
+		infos[userId] = {
+			won = won,
+			roundsWon = scores[seat] or 0,
+			isCochon = table.find(result.cochons, seat) ~= nil,
+			cochonsInflicted = if won then #result.cochons else 0,
+			capot = won and result.capot,
+		}
+	end
+	return infos
+end
+
+-- Met à jour les stats et les pièces ; renvoie les pièces gagnées.
+function PlayerStats.recordMatch(data: ProfileData, info: MatchInfo): number
+	local stats = data.stats
+	local rewards = PlayerStats.REWARDS
+	local gained = rewards.matchPlayed + rewards.roundWon * info.roundsWon
+
+	stats.matchesPlayed += 1
+	stats.roundsWon += info.roundsWon
+	if info.won then
+		stats.matchesWon += 1
+		stats.cochonsInflicted += info.cochonsInflicted
+		gained += rewards.matchWon
+		if info.capot then
+			stats.capots += 1
+			gained += rewards.capot
+		end
+	end
+	if info.isCochon then
+		stats.cochonsSuffered += 1
+	end
+	data.coins += gained
+	return gained
+end
+
+local VIEW_MODES: { [string]: boolean } = { ["3d"] = true, ["2d"] = true }
+local SHAKE_LEVELS: { [string]: boolean } = { strong = true, soft = true, off = true }
+
+-- Réglages envoyés par le client : non fiables. Renvoie nil si quoi que ce soit est invalide.
+function PlayerStats.validateSettings(payload: any): SavedSettings?
+	if typeof(payload) ~= "table" then
+		return nil
+	end
+	local viewMode = rawget(payload, "viewMode")
+	local viewModeChosen = rawget(payload, "viewModeChosen")
+	local effectsEnabled = rawget(payload, "effectsEnabled")
+	local shakeLevel = rawget(payload, "shakeLevel")
+	local soundEnabled = rawget(payload, "soundEnabled")
+	if typeof(viewMode) ~= "string" or not VIEW_MODES[viewMode] then
+		return nil
+	end
+	if typeof(shakeLevel) ~= "string" or not SHAKE_LEVELS[shakeLevel] then
+		return nil
+	end
+	if
+		typeof(viewModeChosen) ~= "boolean"
+		or typeof(effectsEnabled) ~= "boolean"
+		or typeof(soundEnabled) ~= "boolean"
+	then
+		return nil
+	end
+	return {
+		viewMode = viewMode,
+		viewModeChosen = viewModeChosen,
+		effectsEnabled = effectsEnabled,
+		shakeLevel = shakeLevel,
+		soundEnabled = soundEnabled,
+	}
+end
+
+-- Copie envoyée au client (jamais la table sauvegardée elle-même).
+function PlayerStats.publicView(data: ProfileData, gained: number?): PublicData
+	return {
+		coins = data.coins,
+		stats = table.clone(data.stats),
+		settings = table.clone(data.settings),
+		gained = gained,
+	}
+end
+
+return PlayerStats
