@@ -14,8 +14,8 @@ export type Effects = {
 	hooks: GameClient.Hooks,
 	-- appelé par TableView quand un domino touche la table (fin de l'animation)
 	onTileLanded: (isMine: boolean) -> (),
-	-- cadre de l'interface secoué au claquer
-	setShakeTarget: (target: GuiObject) -> (),
+	-- applique le décalage de secousse en pixels (interface en 2D, caméra en 3D)
+	setShakeApplier: (apply: (dx: number, dy: number) -> ()) -> (),
 }
 
 local Effects = {}
@@ -50,7 +50,7 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		end
 	end
 
-	local shakeTarget: GuiObject? = nil
+	local applyShake: ((dx: number, dy: number) -> ())? = nil
 	local shakeConnection: RBXScriptConnection? = nil
 	local random = Random.new()
 
@@ -60,8 +60,8 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		if connection then
 			connection:Disconnect()
 		end
-		if shakeTarget then
-			shakeTarget.Position = UDim2.new()
+		if applyShake then
+			applyShake(0, 0)
 		end
 	end
 
@@ -69,8 +69,8 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 	local function shake()
 		local values = settings.get()
 		local amplitude: number = EffectsConfig.SHAKE_PIXELS[values.shakeLevel] or 0
-		local target = shakeTarget
-		if not values.effectsEnabled or amplitude <= 0 or target == nil then
+		local apply = applyShake
+		if not values.effectsEnabled or amplitude <= 0 or apply == nil then
 			return
 		end
 		stopShake()
@@ -82,7 +82,7 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 				return
 			end
 			local strength = amplitude * (1 - elapsed / EffectsConfig.SHAKE_SECONDS)
-			target.Position = UDim2.fromOffset(random:NextNumber(-1, 1) * strength, random:NextNumber(-1, 1) * strength)
+			apply(random:NextNumber(-1, 1) * strength, random:NextNumber(-1, 1) * strength)
 		end)
 	end
 
@@ -127,8 +127,8 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 			play("clack")
 			shake()
 		end,
-		setShakeTarget = function(target: GuiObject)
-			shakeTarget = target
+		setShakeApplier = function(apply: (dx: number, dy: number) -> ())
+			applyShake = apply
 		end,
 	}
 end

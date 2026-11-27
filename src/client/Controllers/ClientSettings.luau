@@ -1,10 +1,14 @@
 --!strict
--- Réglages du joueur (effets, secousse, sons). Aucun require ni API Roblox (testé sous Lune).
+-- Réglages du joueur (affichage, effets, secousse, sons). Aucun require ni API Roblox (testé sous Lune).
 -- TODO (étape sauvegarde) : conserver ces choix avec DataService.
 
 export type ShakeLevel = "strong" | "soft" | "off"
 
+export type ViewMode = "3d" | "2d"
+
 export type Values = {
+	viewMode: ViewMode,
+	viewModeChosen: boolean, -- true si le joueur a choisi lui-même (la détection auto ne change plus rien)
 	effectsEnabled: boolean, -- animations de pose et secousse
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
@@ -12,6 +16,8 @@ export type Values = {
 
 export type Settings = {
 	get: () -> Values,
+	-- byPlayer = true depuis le bouton des réglages, false pour la détection automatique
+	setViewMode: (mode: ViewMode, byPlayer: boolean) -> (),
 	setEffectsEnabled: (enabled: boolean) -> (),
 	setShakeLevel: (level: ShakeLevel) -> (),
 	setSoundEnabled: (enabled: boolean) -> (),
@@ -22,6 +28,8 @@ export type Settings = {
 local ClientSettings = {}
 
 ClientSettings.DEFAULTS = table.freeze({
+	viewMode = "3d",
+	viewModeChosen = false,
 	effectsEnabled = true,
 	shakeLevel = "soft",
 	soundEnabled = true,
@@ -38,6 +46,8 @@ end
 function ClientSettings.new(initial: Values?): Settings
 	local base = initial or ClientSettings.DEFAULTS
 	local values: Values = {
+		viewMode = base.viewMode,
+		viewModeChosen = base.viewModeChosen,
 		effectsEnabled = base.effectsEnabled,
 		shakeLevel = base.shakeLevel,
 		soundEnabled = base.soundEnabled,
@@ -57,6 +67,18 @@ function ClientSettings.new(initial: Values?): Settings
 
 	return {
 		get = snapshot,
+		setViewMode = function(mode: ViewMode, byPlayer: boolean)
+			-- la détection automatique ne revient jamais sur un choix du joueur
+			if not byPlayer and values.viewModeChosen then
+				return
+			end
+			local chosen = values.viewModeChosen or byPlayer
+			if values.viewMode ~= mode or values.viewModeChosen ~= chosen then
+				values.viewMode = mode
+				values.viewModeChosen = chosen
+				changed()
+			end
+		end,
 		setEffectsEnabled = function(enabled: boolean)
 			if values.effectsEnabled ~= enabled then
 				values.effectsEnabled = enabled

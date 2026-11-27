@@ -1,20 +1,15 @@
 --!strict
--- Écran de jeu : 2D, paysage, mobile d'abord.
--- Nappe madras, tapis central, chaîne en serpentin, pose animée, panneau de réglages.
+-- Écran de jeu, paysage, mobile d'abord. Interface 2D (état, panneaux, ma main, boutons, réglages)
+-- par-dessus une table 2D (Board2D) ou 3D (Board3D), selon le réglage d'affichage.
 -- N'affiche que le DisplayModel calculé par GameClient ; aucune règle ici.
 
-local TweenService = game:GetService("TweenService")
-
-local ChainLayout = require(script.Parent.ChainLayout)
+local Board2D = require(script.Parent.Board2D)
+local Board3D = require(script.Parent.Board3D)
 local ClientSettings = require(script.Parent.ClientSettings)
 local DominoTile = require(script.Parent.DominoTile)
-local EffectsConfig = require(script.Parent.EffectsConfig)
 local GameClient = require(script.Parent.GameClient)
 local HandUI = require(script.Parent.HandUI)
-local MadrasBackground = require(script.Parent.MadrasBackground)
 
-local MAT_COLOR = Color3.fromRGB(14, 66, 42)
-local MAT_BORDER = Color3.fromRGB(214, 172, 64)
 local PANEL_COLOR = Color3.fromRGB(12, 28, 20)
 local TEXT_COLOR = Color3.fromRGB(255, 255, 255)
 local MUTED_TEXT = Color3.fromRGB(205, 222, 210)
@@ -23,14 +18,14 @@ local PASS_COLOR = Color3.fromRGB(196, 58, 46)
 local BUTTON_COLOR = Color3.fromRGB(32, 62, 46)
 local LEFT_CHOICE = Color3.fromRGB(0, 186, 230)
 local RIGHT_CHOICE = Color3.fromRGB(226, 70, 168)
-local TILE_BORDER = Color3.fromRGB(70, 58, 44)
 local FONT = Font.fromEnum(Enum.Font.GothamBold)
 local STATUS_REFRESH_SECONDS = 0.2
+local TOAST_SECONDS = 5
 local MAX_TEXT_SIZE = 32
 
--- Tapis central : plus bas quand un adversaire est en face (4 joueurs).
-local MAT_3P = { position = UDim2.fromScale(0.5, 0.4), size = UDim2.fromScale(0.68, 0.54) }
-local MAT_4P = { position = UDim2.fromScale(0.5, 0.47), size = UDim2.fromScale(0.68, 0.4) }
+-- En 3D, les dominos des adversaires sont debout sur la table : panneaux réduits au nom.
+local SIDE_PANEL_SIZE = { full = UDim2.fromScale(0.14, 0.42), compact = UDim2.fromScale(0.14, 0.15) }
+local TOP_PANEL_SIZE = { full = UDim2.fromScale(0.3, 0.17), compact = UDim2.fromScale(0.22, 0.09) }
 
 local SHAKE_LABELS: { [ClientSettings.ShakeLevel]: string } = {
 	strong = "forte",
@@ -52,7 +47,8 @@ export type Options = {
 
 export type TableView = {
 	render: (model: GameClient.DisplayModel) -> (),
-	shakeTarget: GuiObject,
+	applyShake: (dx: number, dy: number) -> (),
+	showToast: (text: string) -> (),
 }
 
 type SeatPanel = {
@@ -61,14 +57,6 @@ type SeatPanel = {
 	info: TextLabel,
 	backs: Frame,
 	stroke: UIStroke,
-}
-
-type ChainEntry = {
-	gui: DominoTile.TileGui,
-	signature: string,
-	tween: Tween?,
-	flying: boolean,
-	isMine: boolean,
 }
 
 local TableView = {}
@@ -178,6 +166,16 @@ local function newSeatPanel(parent: Instance, position: UDim2, size: UDim2, anch
 	return { frame = frame, name = name, info = info, backs = backs, stroke = stroke }
 end
 
+-- Panneau réduit (3D) : nom et infos occupent tout le cadre.
+local function setPanelCompact(panel: SeatPanel, compact: boolean, sizes: { full: UDim2, compact: UDim2 })
+	panel.frame.Size = if compact then sizes.compact else sizes.full
+	panel.backs.Visible = not compact
+	panel.name.Position = UDim2.fromScale(0.05, if compact then 0.06 else 0.03)
+	panel.name.Size = UDim2.fromScale(0.9, if compact then 0.5 else 0.22)
+	panel.info.Position = UDim2.fromScale(0.05, if compact then 0.56 else 0.25)
+	panel.info.Size = UDim2.fromScale(0.9, if compact then 0.38 else 0.15)
+end
+
 local function roundsText(count: number): string
 	return if count > 1 then `{count} manches` else `{count} manche`
 end
@@ -213,20 +211,6 @@ end
 function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options): TableView
 	local settings = options.settings
 
-	-- nappe madras plein écran (sous les encoches)
-	local background = Instance.new("ScreenGui")
-	background.Name = "DominoBackground"
-	background.ResetOnSpawn = false
-	background.ScreenInsets = Enum.ScreenInsets.None
-	background.DisplayOrder = 0
-	local cloth = Instance.new("Frame")
-	cloth.Name = "Cloth"
-	cloth.Size = UDim2.fromScale(1, 1)
-	cloth.BorderSizePixel = 0
-	cloth.Parent = background
-	background.Parent = playerGui
-	MadrasBackground.build(cloth)
-
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "DominoTable"
 	gui.ResetOnSpawn = false
@@ -234,7 +218,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.DisplayOrder = 1
 
-	-- tout le contenu dans un cadre : c'est lui qui tremble au claquer
+	-- tout le contenu dans un cadre : en 2D, c'est lui qui tremble au claquer
 	local content = Instance.new("Frame")
 	content.Name = "Content"
 	content.BackgroundTransparency = 1
@@ -245,59 +229,35 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		newPanel(content, "StatusPanel", UDim2.fromScale(0.5, 0.01), UDim2.fromScale(0.46, 0.08), Vector2.new(0.5, 0))
 	local status = newLabel(statusPanel, "Status", UDim2.fromScale(0.04, 0.1), UDim2.fromScale(0.92, 0.8))
 
+	-- bouts de la chaîne en 3D, au-dessus de ma main à gauche (en 2D, ils sont écrits sur le tapis)
+	local ends = newLabel(content, "Ends", UDim2.fromScale(0.09, 0.685), UDim2.fromScale(0.14, 0.05), Vector2.new(0, 1))
+	ends.TextXAlignment = Enum.TextXAlignment.Left
+	ends.TextColor3 = MUTED_TEXT
+	ends.TextStrokeTransparency = 0.4
+
 	local panels: { [GameClient.SeatPosition]: SeatPanel } = {
 		left = newSeatPanel(
 			content,
 			UDim2.fromScale(0.01, 0.12),
-			UDim2.fromScale(0.14, 0.42),
+			SIDE_PANEL_SIZE.full,
 			Vector2.zero,
 			UDim2.fromScale(0.22, 0.45)
 		),
 		right = newSeatPanel(
 			content,
 			UDim2.fromScale(0.99, 0.12),
-			UDim2.fromScale(0.14, 0.42),
+			SIDE_PANEL_SIZE.full,
 			Vector2.new(1, 0),
 			UDim2.fromScale(0.22, 0.45)
 		),
 		top = newSeatPanel(
 			content,
 			UDim2.fromScale(0.5, 0.1),
-			UDim2.fromScale(0.3, 0.17),
+			TOP_PANEL_SIZE.full,
 			Vector2.new(0.5, 0),
 			UDim2.fromScale(0.12, 0.9)
 		),
 	}
-
-	-- tapis central : contraste pour les dominos clairs
-	local mat = Instance.new("Frame")
-	mat.Name = "Mat"
-	mat.AnchorPoint = Vector2.new(0.5, 0.5)
-	mat.Position = MAT_3P.position
-	mat.Size = MAT_3P.size
-	mat.BackgroundColor3 = MAT_COLOR
-	mat.BackgroundTransparency = 0.06
-	mat.BorderSizePixel = 0
-	mat.ZIndex = 2
-	addCorner(mat, 0.05)
-	local matStroke = Instance.new("UIStroke")
-	matStroke.Color = MAT_BORDER
-	matStroke.Thickness = 2
-	matStroke.Parent = mat
-	mat.Parent = content
-
-	local ends = newLabel(mat, "Ends", UDim2.fromScale(0.02, 0.02), UDim2.fromScale(0.3, 0.09))
-	ends.TextXAlignment = Enum.TextXAlignment.Left
-	ends.TextColor3 = MUTED_TEXT
-
-	-- zone de la chaîne : dominos placés en pixels par ChainLayout
-	local chainArea = Instance.new("Frame")
-	chainArea.Name = "Chain"
-	chainArea.AnchorPoint = Vector2.new(0.5, 0.5)
-	chainArea.Position = UDim2.fromScale(0.5, 0.53)
-	chainArea.Size = UDim2.fromScale(0.96, 0.84)
-	chainArea.BackgroundTransparency = 1
-	chainArea.Parent = mat
 
 	-- ma main
 	local handStrip = newPanel(
@@ -361,6 +321,14 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 	banner.Visible = false
 	local bannerText = newLabel(banner, "Text", UDim2.fromScale(0.05, 0.1), UDim2.fromScale(0.9, 0.8))
 
+	-- message temporaire (ex. passage automatique en 2D)
+	local toast =
+		newPanel(content, "Toast", UDim2.fromScale(0.5, 0.62), UDim2.fromScale(0.5, 0.07), Vector2.new(0.5, 1), 0.1)
+	toast.ZIndex = 5
+	toast.Visible = false
+	local toastText = newLabel(toast, "Text", UDim2.fromScale(0.04, 0.1), UDim2.fromScale(0.92, 0.8))
+	local toastToken = 0
+
 	-- réglages
 	local settingsButton = newButton(
 		content,
@@ -375,14 +343,14 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		content,
 		"Settings",
 		UDim2.fromScale(0.5, 0.45),
-		UDim2.fromScale(0.42, 0.6),
+		UDim2.fromScale(0.42, 0.74),
 		Vector2.new(0.5, 0.5),
 		0.05
 	)
 	settingsPanel.ZIndex = 6
 	settingsPanel.Visible = false
 	local title =
-		newLabel(settingsPanel, "Title", UDim2.fromScale(0.5, 0.04), UDim2.fromScale(0.8, 0.13), Vector2.new(0.5, 0))
+		newLabel(settingsPanel, "Title", UDim2.fromScale(0.5, 0.03), UDim2.fromScale(0.8, 0.1), Vector2.new(0.5, 0))
 	title.Text = "Réglages"
 	local function settingRow(name: string, y: number): TextButton
 		return newButton(
@@ -391,38 +359,41 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			"",
 			BUTTON_COLOR,
 			UDim2.fromScale(0.5, y),
-			UDim2.fromScale(0.86, 0.16),
+			UDim2.fromScale(0.86, 0.13),
 			Vector2.new(0.5, 0)
 		)
 	end
-	local effectsToggle = settingRow("Effects", 0.21)
-	local shakeToggle = settingRow("Shake", 0.4)
-	local soundToggle = settingRow("Sound", 0.59)
+	local viewToggle = settingRow("View", 0.16)
+	local effectsToggle = settingRow("Effects", 0.32)
+	local shakeToggle = settingRow("Shake", 0.48)
+	local soundToggle = settingRow("Sound", 0.64)
 	local closeButton = newButton(
 		settingsPanel,
 		"Close",
 		"Fermer",
 		PASS_COLOR,
-		UDim2.fromScale(0.5, 0.8),
-		UDim2.fromScale(0.5, 0.14),
+		UDim2.fromScale(0.5, 0.83),
+		UDim2.fromScale(0.5, 0.12),
 		Vector2.new(0.5, 0)
 	)
 
 	local function refreshSettings(values: ClientSettings.Values)
+		viewToggle.Text = `Affichage : {if values.viewMode == "3d" then "3D" else "2D"}`
 		effectsToggle.Text = `Animations : {if values.effectsEnabled then "oui" else "non"}`
 		shakeToggle.Text = `Secousse : {SHAKE_LABELS[values.shakeLevel]}`
 		-- la secousse fait partie des animations
 		shakeToggle.TextTransparency = if values.effectsEnabled then 0 else 0.5
 		soundToggle.Text = `Sons : {if values.soundEnabled then "oui" else "non"}`
 	end
-	settings.onChanged(refreshSettings)
-	refreshSettings(settings.get())
 
 	settingsButton.Activated:Connect(function()
 		settingsPanel.Visible = not settingsPanel.Visible
 	end)
 	closeButton.Activated:Connect(function()
 		settingsPanel.Visible = false
+	end)
+	viewToggle.Activated:Connect(function()
+		settings.setViewMode(if settings.get().viewMode == "3d" then "2d" else "3d", true)
 	end)
 	effectsToggle.Activated:Connect(function()
 		settings.setEffectsEnabled(not settings.get().effectsEnabled)
@@ -436,180 +407,49 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 
 	gui.Parent = playerGui
 
-	-- Chaîne ------------------------------------------------------------
+	-- Table (2D ou 3D) ---------------------------------------------------
 
-	local chainTiles: { [number]: ChainEntry } = {}
+	local boardOptions: Board2D.BoardOptions = {
+		settings = settings,
+		onTileLanded = options.onTileLanded,
+		getSeatPoint = function(position: GameClient.SeatPosition): Vector2?
+			local panel = panels[position]
+			return if panel and panel.frame.Visible then centerOf(panel.frame) else nil
+		end,
+	}
+
+	local board: Board2D.Board
+	local boardMode: ClientSettings.ViewMode
 	local lastModel: GameClient.DisplayModel? = nil
 
-	local function effectsOn(): boolean
-		return settings.get().effectsEnabled
+	local function applyPanelStyle()
+		local compact = boardMode == "3d"
+		setPanelCompact(panels.left, compact, SIDE_PANEL_SIZE)
+		setPanelCompact(panels.right, compact, SIDE_PANEL_SIZE)
+		setPanelCompact(panels.top, compact, TOP_PANEL_SIZE)
+		ends.Visible = compact
 	end
 
-	-- Contact avec la table : son + secousse (via Effects), puis petit rebond.
-	local function land(entry: ChainEntry)
-		entry.flying = false
-		entry.gui.root.ZIndex = 1
-		options.onTileLanded(entry.isMine)
-		if effectsOn() then
-			entry.gui.scale.Scale = EffectsConfig.LAND_SCALE
-			TweenService:Create(
-				entry.gui.scale,
-				TweenInfo.new(EffectsConfig.BOUNCE_SECONDS, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
-				{ Scale = 1 }
-			):Play()
-		else
-			entry.gui.scale.Scale = 1
-		end
-	end
-
-	local function stopTween(entry: ChainEntry)
-		local tween = entry.tween
-		entry.tween = nil
-		if tween then
-			tween:Cancel()
-		end
-		-- un vol interrompu atterrit tout de suite (le claquement n'est jamais perdu)
-		if entry.flying then
-			land(entry)
-		end
-	end
-
-	local function moveTile(entry: ChainEntry, position: UDim2, size: UDim2)
-		local root = entry.gui.root
-		if root.Position == position and root.Size == size then
-			return
-		end
-		stopTween(entry)
-		if effectsOn() then
-			local tween = TweenService:Create(
-				root,
-				TweenInfo.new(EffectsConfig.RELAYOUT_SECONDS, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-				{ Position = position, Size = size }
-			)
-			entry.tween = tween
-			tween:Play()
-		else
-			root.Position = position
-			root.Size = size
-		end
-	end
-
-	-- Vol depuis la main (ou le panneau de l'adversaire) jusqu'à sa place, en accélérant.
-	local function fly(entry: ChainEntry, from: Vector2, position: UDim2, size: UDim2)
-		local root = entry.gui.root
-		root.Position = UDim2.fromOffset(from.X, from.Y)
-		root.Size = size
-		root.ZIndex = 4
-		entry.gui.scale.Scale = EffectsConfig.LIFT_SCALE
-		entry.flying = true
-		local tween = TweenService:Create(
-			root,
-			TweenInfo.new(EffectsConfig.FLY_SECONDS, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
-			{ Position = position }
-		)
-		entry.tween = tween
-		tween.Completed:Connect(function(state: Enum.PlaybackState)
-			if entry.tween == tween then
-				entry.tween = nil
-			end
-			if state == Enum.PlaybackState.Completed and entry.flying then
-				land(entry)
-			end
-		end)
-		tween:Play()
-	end
-
-	local function createEntry(laid: ChainLayout.LaidTile, signature: string, isMine: boolean): ChainEntry
-		local tileGui = DominoTile.create(laid.first, laid.second, laid.vertical, false)
-		tileGui.root.AnchorPoint = Vector2.new(0.5, 0.5)
-		tileGui.root.ZIndex = 1
-		tileGui.root.Parent = chainArea
-		return { gui = tileGui, signature = signature, tween = nil, flying = false, isMine = isMine }
-	end
-
-	-- source : centre à l'écran d'où part le domino tout juste posé (nil = pas d'animation)
-	local function renderChain(model: GameClient.DisplayModel, source: Vector2?)
-		local areaSize = chainArea.AbsoluteSize
-		local layout = ChainLayout.layout(model.chain, model.chainAnchor, areaSize.X, areaSize.Y)
-
-		-- un seul nouveau domino, et c'est le dernier posé : on l'anime
-		local newIds: { number } = {}
-		for _, laid in layout.tiles do
-			if chainTiles[laid.tileId] == nil then
-				table.insert(newIds, laid.tileId)
-			end
-		end
-		local placedId = if #newIds == 1 and newIds[1] == model.lastPlacedTileId then newIds[1] else nil
-		local isMine = model.lastPlacedSeat == model.mySeat
-
-		local keep: { [number]: boolean } = {}
-		for _, laid in layout.tiles do
-			keep[laid.tileId] = true
-			local position = UDim2.fromOffset(laid.x, laid.y)
-			local size = UDim2.fromOffset(laid.width, laid.height)
-			local signature = `{laid.first}:{laid.second}:{laid.vertical}`
-			local entry = chainTiles[laid.tileId]
-
-			if entry and entry.signature ~= signature then
-				-- orientation changée (virage déplacé) : on redessine à la même place
-				stopTween(entry)
-				local replacement = createEntry(laid, signature, entry.isMine)
-				replacement.gui.root.Position = entry.gui.root.Position
-				replacement.gui.root.Size = entry.gui.root.Size
-				entry.gui.root:Destroy()
-				chainTiles[laid.tileId] = replacement
-				moveTile(replacement, position, size)
-			elseif entry then
-				moveTile(entry, position, size)
-			else
-				local created = createEntry(laid, signature, laid.tileId == placedId and isMine)
-				chainTiles[laid.tileId] = created
-				if laid.tileId == placedId and source and effectsOn() then
-					fly(created, source - chainArea.AbsolutePosition, position, size)
-				else
-					created.gui.root.Position = position
-					created.gui.root.Size = size
-					if laid.tileId == placedId then
-						options.onTileLanded(isMine)
-					end
-				end
-			end
-		end
-
-		for tileId, entry in chainTiles do
-			if not keep[tileId] then
-				entry.flying = false
-				stopTween(entry)
-				entry.gui.root:Destroy()
-				chainTiles[tileId] = nil
-			end
-		end
-
-		-- choix du côté : les deux bouts prennent la couleur de leur bouton
-		local first = model.chain[1]
-		local last = model.chain[#model.chain]
-		local highlight = model.sideChoice ~= nil and #model.chain > 1
-		for tileId, entry in chainTiles do
-			local stroke = entry.gui.stroke
-			if highlight and first and tileId == first.tileId then
-				stroke.Color = LEFT_CHOICE
-				stroke.Thickness = 3
-			elseif highlight and last and tileId == last.tileId then
-				stroke.Color = RIGHT_CHOICE
-				stroke.Thickness = 3
-			else
-				stroke.Color = TILE_BORDER
-				stroke.Thickness = 1
-			end
-		end
-	end
-
-	chainArea:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	local function createBoard(mode: ClientSettings.ViewMode)
+		boardMode = mode
+		board = if mode == "3d" then Board3D.new(gui, boardOptions) else Board2D.new(playerGui, content, boardOptions)
+		applyPanelStyle()
 		local model = lastModel
 		if model then
-			renderChain(model, nil)
+			board.render(model, nil) -- reprise à l'identique, sans animation ni son
+		end
+	end
+
+	createBoard(settings.get().viewMode)
+
+	settings.onChanged(function(values: ClientSettings.Values)
+		refreshSettings(values)
+		if values.viewMode ~= boardMode then
+			board.destroy()
+			createBoard(values.viewMode)
 		end
 	end)
+	refreshSettings(settings.get())
 
 	-- Rendu complet --------------------------------------------------------
 
@@ -617,41 +457,39 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		lastModel = model
 
 		-- départ de l'animation, lu avant que la main ne retire le domino
-		local source: Vector2? = nil
+		local source: Board2D.PlacementSource? = nil
 		local placedId = model.lastPlacedTileId
-		if placedId and chainTiles[placedId] == nil then
-			if model.lastPlacedSeat == model.mySeat then
-				source = hand.getTileCenter(placedId)
-			else
-				for _, opponent in model.opponents do
-					if opponent.seat == model.lastPlacedSeat then
-						source = centerOf(panels[opponent.position].frame)
-					end
+		if placedId then
+			local isMine = model.lastPlacedSeat == model.mySeat
+			local seatPosition: GameClient.SeatPosition? = nil
+			for _, opponent in model.opponents do
+				if opponent.seat == model.lastPlacedSeat then
+					seatPosition = opponent.position
 				end
 			end
+			source = {
+				screenPoint = if isMine then hand.getTileCenter(placedId) else nil,
+				seatPosition = seatPosition,
+				isMine = isMine,
+			}
 		end
 
-		local hasTop = false
 		for _, panel in panels do
 			panel.frame.Visible = false
 		end
 		for _, opponent in model.opponents do
 			local panel = panels[opponent.position]
-			hasTop = hasTop or opponent.position == "top"
 			panel.frame.Visible = true
 			panel.name.Text = opponent.name
 			panel.info.Text = `{statusPrefix(opponent.status)}{roundsText(opponent.score)}`
 			panel.stroke.Enabled = opponent.isCurrent
 			setBackCount(panel.backs, opponent.handCount)
 		end
-		local matLayout = if hasTop then MAT_4P else MAT_3P
-		mat.Position = matLayout.position
-		mat.Size = matLayout.size
 
 		me.Text = `Toi · {roundsText(model.myScore)}`
 		me.TextColor3 = if model.isMyTurn then TURN_COLOR else TEXT_COLOR
 
-		renderChain(model, source)
+		board.render(model, source)
 		local leftEnd, rightEnd = model.leftEnd, model.rightEnd
 		ends.Text = if leftEnd and rightEnd then `Bouts : {leftEnd} · {rightEnd}` else ""
 
@@ -670,6 +508,18 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		status.Text = actions.getStatusText()
 	end
 
+	local function showToast(text: string)
+		toastToken += 1
+		local token = toastToken
+		toastText.Text = text
+		toast.Visible = true
+		task.delay(TOAST_SECONDS, function()
+			if toastToken == token then
+				toast.Visible = false
+			end
+		end)
+	end
+
 	-- compte à rebours du tour
 	task.spawn(function()
 		while gui.Parent do
@@ -678,7 +528,13 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		end
 	end)
 
-	return { render = render, shakeTarget = content }
+	return {
+		render = render,
+		applyShake = function(dx: number, dy: number)
+			board.applyShake(dx, dy)
+		end,
+		showToast = showToast,
+	}
 end
 
 return TableView

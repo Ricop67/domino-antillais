@@ -1,14 +1,16 @@
 --!strict
--- Point d'entrée client : relie GameState, le contrôleur et l'écran de jeu.
+-- Point d'entrée client : relie GameState, le contrôleur et l'écran de jeu (table 2D ou 3D).
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local Controllers = script.Parent.Controllers
 local ClientSettings = require(Controllers.ClientSettings)
+local DeviceProfile = require(Controllers.DeviceProfile)
 local Effects = require(Controllers.Effects)
 local GameClient = require(Controllers.GameClient)
 local TableView = require(Controllers.TableView)
@@ -23,7 +25,21 @@ local function serverNow(): number
 	return workspace:GetServerTimeNow()
 end
 
-local settings = ClientSettings.new()
+-- Qualité graphique choisie par le joueur (1 à 10), nil si automatique ou illisible.
+local function savedQualityLevel(): number?
+	local ok, level = pcall(function(): number?
+		local quality = UserSettings():GetService("UserGameSettings").SavedQualityLevel
+		if quality == Enum.SavedQualitySetting.Automatic then
+			return nil
+		end
+		return quality.Value
+	end)
+	return if ok then level else nil
+end
+
+local initial = table.clone(ClientSettings.DEFAULTS)
+initial.viewMode = DeviceProfile.initialMode(savedQualityLevel())
+local settings = ClientSettings.new(initial)
 local effects = Effects.new(settings)
 local view: TableView.TableView
 
@@ -65,7 +81,31 @@ view = TableView.new(playerGui, {
 	settings = settings,
 	onTileLanded = effects.onTileLanded,
 })
-effects.setShakeTarget(view.shakeTarget)
+effects.setShakeApplier(view.applyShake)
 
 view.render(client.getModel())
 Remotes.GameState.OnClientEvent:Connect(client.onGameState)
+
+-- Détection des appareils lents : en 3D, on mesure quelques secondes ; trop lent -> 2D.
+-- Ne remplace jamais un choix fait dans les réglages.
+if settings.get().viewMode == "3d" then
+	local frameTimes: { number } = {}
+	local elapsed = 0
+	local connection: RBXScriptConnection
+	connection = RunService.RenderStepped:Connect(function(deltaTime: number)
+		elapsed += deltaTime
+		if elapsed < DeviceProfile.WARMUP_SECONDS then
+			return
+		end
+		table.insert(frameTimes, deltaTime)
+		if elapsed < DeviceProfile.WARMUP_SECONDS + DeviceProfile.SAMPLE_SECONDS then
+			return
+		end
+		connection:Disconnect()
+		local values = settings.get()
+		if values.viewMode == "3d" and not values.viewModeChosen and DeviceProfile.isTooSlow(frameTimes) then
+			settings.setViewMode("2d", false)
+			view.showToast("Affichage 2D activé pour la fluidité (modifiable dans Réglages)")
+		end
+	end)
+end

@@ -163,6 +163,16 @@ function DominoTile.create(a: number, b: number, vertical: boolean, clickable: b
 	return { root = root, face = face, stroke = stroke, dim = dim, scale = scale }
 end
 
+-- Points d'une seule moitié, sur fond transparent (face d'un domino 3D, dans une SurfaceGui carrée).
+function DominoTile.createPips(value: number): Frame
+	local holder = Instance.new("Frame")
+	holder.Name = `Pips{value}`
+	holder.BackgroundTransparency = 1
+	holder.Size = UDim2.fromScale(1, 1)
+	drawHalf(holder, value, UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), false)
+	return holder
+end
+
 -- Dos d'un domino (mains des adversaires).
 function DominoTile.createBack(): Frame
 	local back = Instance.new("Frame")

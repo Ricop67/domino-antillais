@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate` et `lune run tests/client`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client` et `lune run tests/table3d`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -33,15 +33,18 @@ src/
   client/
     Main.client.luau
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
-                  ChainLayout.luau, ClientSettings.luau, EffectsConfig.luau (purs, testés sous Lune),
-                  TableView.luau, HandUI.luau, DominoTile.luau, MadrasBackground.luau (affichage),
+                  ChainLayout.luau, TableLayout3D.luau, DeviceProfile.luau, ClientSettings.luau,
+                  EffectsConfig.luau (purs, testés sous Lune),
+                  TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,
+                  même interface, choisie par le réglage Affichage), HandUI.luau, DominoTile.luau, MadrasBackground.luau,
                   Effects.luau (sons + secousse, SoundIds dans EffectsConfig), QuickChatWheel.luau
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)
   bots.luau       (légalité, anti-triche, tournoi easy / normal / tonton)
   client.luau     (GameClient avec faux serveur + intégration avec GameService)
-  lib/            (horloge virtuelle, hasard reproductible)
+  table3d.luau    (chaîne sur le plateau 3D, dominos debout, cadrage caméra, choix 2D/3D)
+  lib/            (horloge virtuelle, hasard reproductible, chaînes réelles, projection caméra)
 
 ## Conventions Luau
 - `--!strict` en tête de chaque fichier. Types exportés (`export type`) pour Tile, Hand, TableState, Move, Config.
