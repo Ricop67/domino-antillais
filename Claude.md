@@ -1,0 +1,110 @@
+# Domino Antillais — Roblox
+
+Jeu Roblox de domino antillais (Martinique, Guadeloupe, Guyane) : table avec nappe madras,
+claquer des dominos, tchatche en créole, règles locales (boudé, cochon, capot).
+Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrète le 13 décembre).
+
+## Stack et commandes
+- Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
+- Tests hors Studio avec Lune : `lune run tests/simulate` et `lune run tests/rules`
+- Lint : `selene src tests`
+- Format : `stylua src tests`
+- Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
+  « terminé » si un test ou le lint échoue ; donner la sortie exacte.
+- Le code se modifie UNIQUEMENT dans `src/`. Jamais dans Studio.
+
+## Conventions Rojo
+- `X.server.luau` = Script, `X.client.luau` = LocalScript, `X.luau` = ModuleScript, dossier + `init.luau` = ModuleScript.
+- `src/server` → ServerScriptService.Server
+- `src/client` → StarterPlayer.StarterPlayerScripts.Client
+- `src/shared` → ReplicatedStorage.Shared
+- `tests/` n'est PAS synchronisé dans Roblox (tests Lune uniquement).
+
+## Arborescence cible
+src/
+  server/
+    Main.server.luau   (tables, placement des joueurs, branchement des RemoteEvents)
+    GameService.luau   (une table : sièges, tours, timer, bots, déconnexion ; dépendances injectées, testable sous Lune)
+    Services/  DataService.luau
+  shared/
+    Rules/     RulesEngine.luau, RulesConfig.luau, TileDefs.luau
+    Bot/       BotAI.luau
+    Remotes.luau
+  client/
+    Main.client.luau
+    Controllers/  TableView.luau, HandUI.luau, QuickChatWheel.luau
+tests/
+  rules.luau      (tests unitaires des règles)
+  simulate.luau   (10 000 parties bot contre bot)
+
+## Conventions Luau
+- `--!strict` en tête de chaque fichier. Types exportés (`export type`) pour Tile, Hand, TableState, Move, Config.
+- Noms de modules en PascalCase, variables et fonctions en camelCase, constantes en UPPER_SNAKE.
+- Identifiants en anglais, commentaires en français, courts.
+- `task.wait`/`task.spawn`/`task.delay`, jamais `wait`/`spawn`/`delay`. Aucune API dépréciée.
+- Pas de variables globales. Un module = une responsabilité.
+
+## Contrat des modules purs (CRITIQUE)
+`shared/Rules/*` et `shared/Bot/*` doivent tourner à la fois dans Roblox ET dans Lune :
+- AUCUN `require` dans ces fichiers. Les dépendances (config, RulesEngine pour le bot) sont passées en paramètre.
+- AUCUNE API Roblox (pas de game, Instance, workspace, task, Random.new, Vector3…).
+- Le hasard est injecté : une fonction `rng(min, max): number` passée en argument
+  (Roblox : basée sur Random.new() ; Lune : seed fixe pour des tests reproductibles).
+- État immuable autant que possible : `applyMove(state, move) -> newState`.
+- Les tests Lune chargent ces fichiers par chemin et leur passent les dépendances.
+
+## Architecture (serveur autoritaire)
+- Le serveur décide de tout : distribution, ordre des tours, légalité, score, fin de manche/partie.
+- Machine à états par table : Waiting → Dealing → Playing → RoundEnd → MatchEnd.
+- Plusieurs tables par serveur (4 à 6), serveur de 16 à 24 joueurs.
+- Tour de 15 s ; au timeout, le bot joue à la place du joueur.
+- Places vides : remplies par des bots après 10 s. Jamais d'attente de 4 humains.
+- Déconnexion : un bot prend la place immédiatement ; le joueur peut la reprendre dans les 60 s (ré-envoi de sa main).
+- Sauvegarde avec ProfileStore (verrou de session). Stats : victoires, manches, cochons infligés/subis, pièces.
+
+## Anti-triche (règles non négociables)
+- Les mains des autres joueurs ne sont JAMAIS répliquées : pas dans ReplicatedStorage, pas en attributs,
+  pas en Values. Chaque client reçoit uniquement SA main via `RemoteEvent:FireClient`.
+- Le client envoie seulement une intention : `{ tileId: number, side: "left" | "right" }`.
+- Le serveur vérifie : c'est bien son tour, il possède le domino, le coup est légal, plafond de requêtes
+  (ex. 5 par seconde). Toute requête invalide est ignorée, sans erreur.
+- Mélange et distribution uniquement côté serveur.
+
+## Règles du jeu (valeurs par défaut — À CONFIRMER, tout dans RulesConfig)
+Préréglage « Martinique » par défaut (TODO : confirmer par le propriétaire) :
+- Double-six, 28 dominos. 3 joueurs, 7 dominos chacun, les 7 restants ne sont pas utilisés (pas de pioche).
+- Premier coup : TODO (plus haut double ou gagnant de la manche précédente).
+- Boudé : un joueur qui ne peut pas jouer passe son tour sans piocher (effet sonore : toc toc sur la table).
+- Blocage (tout le monde boudé) : TODO (la main au plus petit total gagne, ou manche nulle).
+- Partie : le premier à 3 manches gagne. Les joueurs à 0 manche deviennent ses « cochons ».
+- Capot : TODO (activé ou non, définition et bonus).
+- Mode 4 joueurs en équipes : TODO (paramètres à prévoir dans RulesConfig, pas forcément en MVP).
+Ne JAMAIS coder une règle en dur : tout passe par RulesConfig, avec un préréglage par île.
+
+## Bots
+3 niveaux : `easy` (coup légal aléatoire), `normal` (pose le domino le plus lourd, garde la variété
+de numéros), `tonton` (en plus : bloque le joueur suivant, compte les numéros déjà joués).
+Un bot ne lit QUE les informations qu'un humain aurait (sa main + table + historique). Pas de triche des bots.
+
+## Tchatche
+Pas de chat libre (le chat Roblox exige une vérification d'âge depuis 2026). Roue de 8 à 12 phrases créoles
+PRÉDÉFINIES → bulle au-dessus du joueur + son de voix. Phrases propres uniquement (pas d'insultes ni de vulgarité).
+
+## Contraintes Roblox (obligatoires)
+- Pas d'alcool (pas de rhum, pas de bouteilles, aucune référence).
+- Pas d'argent réel, pas de mises : les pièces se gagnent en jouant et ne se misent JAMAIS sur une partie.
+- Pas de boîtes aléatoires payantes.
+- Pas de marques, pas de musique commerciale (uniquement la bibliothèque audio Roblox ou des créations originales).
+
+## Périmètre MVP
+DEDANS : moteur de règles, bots, une table (madras, claquer, son, tremblement de caméra), bouton « Jouer »
+qui met en partie immédiatement, table privée avec code, déconnexion/reprise, tchatche prédéfinie,
+sauvegarde des stats, interface mobile d'abord (en français), tutoriel de 30 s, fin de partie cochon/capot simple.
+HORS MVP (ne pas coder sauf demande explicite) : casse de table, boutique, pass VIP, classement Elo,
+tournois, quêtes, salon élaboré, autres langues, musique dynamique.
+
+## Façon de travailler
+- Petites étapes : un module à la fois, testé avant de passer au suivant.
+- Avant d'ajouter une dépendance externe : demander.
+- Proposer un message de commit à la fin de chaque étape validée.
+- Performances : viser les téléphones Android d'entrée de gamme. VFX côté client, désactivables.

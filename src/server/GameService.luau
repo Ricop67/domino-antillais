@@ -1,0 +1,714 @@
+--!strict
+-- Une table de jeu (3 ou 4 joueurs selon la config) : sièges, machine à états,
+-- tours et timer, bots de remplacement, déconnexion et reprise, validation des requêtes.
+-- Aucune API Roblox et aucun require : tout est injecté
+-- (Main.server.luau en jeu, tests/simulate.luau sous Lune).
+
+-- Types recopiés de RulesEngine et BotAI (require impossible sous Lune).
+export type Tile = {
+	id: number,
+	a: number,
+	b: number,
+}
+
+export type Side = "left" | "right"
+
+export type Move = {
+	kind: "play" | "pass",
+	tileId: number?,
+	side: Side?,
+}
+
+export type PlacedTile = {
+	tileId: number,
+	left: number,
+	right: number,
+}
+
+export type HistoryEntry = {
+	player: number,
+	kind: "play" | "pass",
+	tileId: number?,
+	side: Side?,
+	leftEnd: number?,
+	rightEnd: number?,
+}
+
+export type RoundResult = {
+	reason: "domino" | "blocked",
+	winner: number?,
+	pipTotals: { number },
+}
+
+export type MatchResult = {
+	winner: number,
+	cochons: { number },
+}
+
+export type Config = {
+	name: string,
+	maxPip: number,
+	playerCount: number,
+	handSize: number,
+	openingRule: "highestDouble",
+	noDoubleFallback: "heaviestTile",
+	mustPlayOpeningTile: boolean,
+	nextRoundStarter: "previousWinner" | "openingRule",
+	voidRoundStarter: "openingRule" | "samePlayer",
+	blockRule: "lowestPipsWins" | "void",
+	blockTieRule: "void",
+	winsToMatch: number,
+	cochonMaxScore: number,
+	capotEnabled: boolean,
+	teamsEnabled: boolean,
+}
+
+export type TableState = {
+	config: Config,
+	deck: { Tile },
+	phase: "Playing" | "RoundEnd" | "MatchEnd",
+	roundNumber: number,
+	hands: { { Tile } },
+	chain: { PlacedTile },
+	leftEnd: number?,
+	rightEnd: number?,
+	starter: number,
+	currentPlayer: number,
+	openingTileId: number?,
+	consecutivePasses: number,
+	history: { HistoryEntry },
+	scores: { number },
+	roundResult: RoundResult?,
+	matchResult: MatchResult?,
+}
+
+export type Rng = (min: number, max: number) -> number
+
+export type BotLevel = "easy" | "normal" | "tonton"
+
+export type BotView = {
+	seat: number,
+	playerCount: number,
+	hand: { Tile },
+	legalMoves: { Move },
+	leftEnd: number?,
+	rightEnd: number?,
+	chain: { PlacedTile },
+	history: { HistoryEntry },
+	handCounts: { number },
+}
+
+export type RulesEngineApi = {
+	newMatch: (config: Config, deck: { Tile }, rng: Rng) -> TableState,
+	nextRound: (state: TableState, rng: Rng) -> TableState,
+	getLegalMoves: (state: TableState) -> { Move },
+	isLegalMove: (state: TableState, move: Move) -> boolean,
+	applyMove: (state: TableState, move: Move) -> TableState,
+}
+
+export type BotApi = {
+	chooseMove: (view: BotView, level: BotLevel, rng: Rng) -> Move,
+}
+
+-- Phase de la table (différente de la phase du moteur).
+export type TablePhase = "Waiting" | "Dealing" | "Playing" | "RoundEnd" | "MatchEnd" | "Closed"
+
+-- Réglages de rythme (pas des règles du jeu, celles-ci sont dans RulesConfig).
+export type Settings = {
+	turnSeconds: number,
+	botFillSeconds: number,
+	reconnectSeconds: number,
+	botMinDelay: number,
+	botMaxDelay: number,
+	dealSeconds: number,
+	roundEndSeconds: number,
+	matchEndSeconds: number,
+	maxRequestsPerSecond: number,
+}
+
+-- "away" : joueur déconnecté, un bot joue pour lui en attendant sa reprise.
+export type SeatStatus = "empty" | "human" | "bot" | "away"
+
+export type SeatView = {
+	status: SeatStatus,
+	name: string,
+	handCount: number,
+	score: number,
+}
+
+-- Ce qu'un client reçoit : SA main uniquement, le reste est public.
+export type ClientView = {
+	tableId: string,
+	phase: TablePhase,
+	playerCount: number,
+	yourSeat: number,
+	seats: { SeatView },
+	yourHand: { Tile },
+	chain: { PlacedTile },
+	leftEnd: number?,
+	rightEnd: number?,
+	currentSeat: number?,
+	turnEndsAt: number?, -- horloge serveur (workspace:GetServerTimeNow côté client)
+	legalMoves: { Move }, -- vide si ce n'est pas ton tour
+	lastAction: HistoryEntry?,
+	roundNumber: number,
+	roundResult: RoundResult?,
+	matchResult: MatchResult?,
+}
+
+-- Objet Player de Roblox (table quelconque sous Lune).
+export type PlayerHandle = any
+
+export type Deps = {
+	tableId: string,
+	config: Config,
+	deck: { Tile },
+	rulesEngine: RulesEngineApi,
+	botAI: BotApi,
+	botLevel: BotLevel,
+	rng: Rng,
+	now: () -> number,
+	-- Doit appeler callback plus tard (jamais immédiatement) ; renvoie une fonction d'annulation.
+	schedule: (seconds: number, callback: () -> ()) -> () -> (),
+	send: (player: PlayerHandle, view: ClientView) -> (),
+	settings: Settings?,
+	-- siège -> userId des humains encore assis (pour les stats)
+	onMatchEnd: ((result: MatchResult, seatUserIds: { [number]: number }) -> ())?,
+	onClosed: (() -> ())?,
+}
+
+export type GameTable = {
+	addPlayer: (player: PlayerHandle, userId: number, name: string) -> boolean,
+	removePlayer: (userId: number) -> (),
+	hasReservedSeat: (userId: number) -> boolean,
+	isJoinable: () -> boolean,
+	-- payload vient du client : non fiable
+	handlePlay: (userId: number, payload: any) -> boolean,
+	handlePass: (userId: number, payload: any) -> boolean,
+	getPhase: () -> TablePhase,
+	getSeatOf: (userId: number) -> number?,
+	-- serveur et tests uniquement : contient toutes les mains
+	getState: () -> TableState?,
+	close: () -> (),
+}
+
+type Seat = {
+	occupant: "empty" | "human" | "bot",
+	player: PlayerHandle?,
+	userId: number?,
+	name: string,
+	connected: boolean,
+}
+
+local GameService = {}
+
+GameService.DEFAULT_SETTINGS = table.freeze({
+	turnSeconds = 15,
+	botFillSeconds = 10,
+	reconnectSeconds = 60,
+	botMinDelay = 0.8,
+	botMaxDelay = 1.6,
+	dealSeconds = 1.5,
+	roundEndSeconds = 4,
+	matchEndSeconds = 8,
+	maxRequestsPerSecond = 5,
+} :: Settings)
+
+local function emptySeat(): Seat
+	return { occupant = "empty", player = nil, userId = nil, name = "", connected = false }
+end
+
+-- Valide { tileId, side } envoyé par un client. Renvoie nil si mal formé.
+local function parsePlay(payload: any, deckSize: number): (number?, Side?)
+	if typeof(payload) ~= "table" then
+		return nil, nil
+	end
+	local tileId = rawget(payload, "tileId")
+	local side = rawget(payload, "side")
+	if typeof(tileId) ~= "number" or tileId ~= tileId or tileId % 1 ~= 0 then
+		return nil, nil -- pas un entier (NaN et infini compris)
+	end
+	if tileId < 1 or tileId > deckSize then
+		return nil, nil
+	end
+	if side ~= "left" and side ~= "right" then
+		return nil, nil
+	end
+	return tileId, side
+end
+
+local function copyMove(move: Move): Move
+	return { kind = move.kind, tileId = move.tileId, side = move.side }
+end
+
+function GameService.new(deps: Deps): GameTable
+	local settings: Settings = deps.settings or GameService.DEFAULT_SETTINGS
+	local engine = deps.rulesEngine
+	local playerCount = deps.config.playerCount
+
+	local phase: TablePhase = "Waiting"
+	local state: TableState? = nil
+	local turnEndsAt: number? = nil
+	local seats: { Seat } = {}
+	for i = 1, playerCount do
+		seats[i] = emptySeat()
+	end
+	local timers: { [string]: () -> () } = {}
+	local requestLog: { [number]: { number } } = {}
+	local botCounter = 0
+
+	-- Timers nommés : en relancer un annule le précédent.
+	local function clearTimer(key: string)
+		local cancel = timers[key]
+		if cancel then
+			timers[key] = nil
+			cancel()
+		end
+	end
+
+	local function setTimer(key: string, seconds: number, callback: () -> ())
+		clearTimer(key)
+		local cancel: () -> ()
+		cancel = deps.schedule(seconds, function()
+			-- libère la clé avant d'agir : on n'annule jamais le timer en cours
+			if timers[key] == cancel then
+				timers[key] = nil
+			end
+			callback()
+		end)
+		timers[key] = cancel
+	end
+
+	local function seatOf(userId: number): number?
+		for index, seat in seats do
+			if seat.occupant == "human" and seat.userId == userId then
+				return index
+			end
+		end
+		return nil
+	end
+
+	local function isHumanControlled(index: number): boolean
+		local seat = seats[index]
+		return seat.occupant == "human" and seat.connected
+	end
+
+	local function countHumans(): number
+		local count = 0
+		for _, seat in seats do
+			if seat.occupant == "human" then
+				count += 1
+			end
+		end
+		return count
+	end
+
+	local function newBotName(): string
+		botCounter += 1
+		return `Bot {botCounter}`
+	end
+
+	local function makeBot(index: number)
+		seats[index] = { occupant = "bot", player = nil, userId = nil, name = newBotName(), connected = true }
+	end
+
+	local function buildView(index: number): ClientView
+		local s = state
+		local seatViews: { SeatView } = {}
+		for i, seat in seats do
+			local status: SeatStatus = seat.occupant
+			if seat.occupant == "human" and not seat.connected then
+				status = "away"
+			end
+			table.insert(seatViews, {
+				status = status,
+				name = seat.name,
+				handCount = if s then #s.hands[i] else 0,
+				score = if s then s.scores[i] else 0,
+			})
+		end
+
+		local yourHand: { Tile } = {}
+		local chain: { PlacedTile } = {}
+		local legalMoves: { Move } = {}
+		local lastAction: HistoryEntry? = nil
+		if s then
+			for _, tile in s.hands[index] do
+				table.insert(yourHand, { id = tile.id, a = tile.a, b = tile.b })
+			end
+			for _, placed in s.chain do
+				table.insert(chain, { tileId = placed.tileId, left = placed.left, right = placed.right })
+			end
+			if phase == "Playing" and s.currentPlayer == index and isHumanControlled(index) then
+				for _, move in engine.getLegalMoves(s) do
+					table.insert(legalMoves, copyMove(move))
+				end
+			end
+			local last = s.history[#s.history]
+			if last then
+				lastAction = table.clone(last)
+			end
+		end
+
+		return {
+			tableId = deps.tableId,
+			phase = phase,
+			playerCount = playerCount,
+			yourSeat = index,
+			seats = seatViews,
+			yourHand = yourHand,
+			chain = chain,
+			leftEnd = if s then s.leftEnd else nil,
+			rightEnd = if s then s.rightEnd else nil,
+			currentSeat = if s and phase == "Playing" then s.currentPlayer else nil,
+			turnEndsAt = turnEndsAt,
+			legalMoves = legalMoves,
+			lastAction = lastAction,
+			roundNumber = if s then s.roundNumber else 0,
+			roundResult = if s and s.roundResult then table.clone(s.roundResult) else nil,
+			matchResult = if s and s.matchResult then table.clone(s.matchResult) else nil,
+		}
+	end
+
+	-- Chaque humain connecté reçoit sa propre vue.
+	local function broadcast()
+		for index, seat in seats do
+			if isHumanControlled(index) and seat.player ~= nil then
+				deps.send(seat.player, buildView(index))
+			end
+		end
+	end
+
+	local function botDelay(): number
+		local t = deps.rng(0, 1000) / 1000
+		return settings.botMinDelay + t * (settings.botMaxDelay - settings.botMinDelay)
+	end
+
+	-- Plafond de requêtes par joueur sur une fenêtre glissante d'une seconde.
+	local function allowRequest(userId: number): boolean
+		local now = deps.now()
+		local recent: { number } = {}
+		for _, t in requestLog[userId] or {} do
+			if now - t < 1 then
+				table.insert(recent, t)
+			end
+		end
+		local allowed = #recent < settings.maxRequestsPerSecond
+		if allowed then
+			table.insert(recent, now)
+		end
+		requestLog[userId] = recent
+		return allowed
+	end
+
+	local close: () -> ()
+	local performMove: (move: Move) -> ()
+	local beginTurn: () -> ()
+
+	-- Coup joué par le serveur : bot, joueur absent ou timeout.
+	local function playForSeat(index: number)
+		local s = state
+		if phase ~= "Playing" or s == nil or s.currentPlayer ~= index then
+			return
+		end
+		local handCounts: { number } = {}
+		for i, hand in s.hands do
+			handCounts[i] = #hand
+		end
+		local view: BotView = {
+			seat = index,
+			playerCount = playerCount,
+			hand = table.clone(s.hands[index]),
+			legalMoves = engine.getLegalMoves(s),
+			leftEnd = s.leftEnd,
+			rightEnd = s.rightEnd,
+			chain = table.clone(s.chain),
+			history = table.clone(s.history),
+			handCounts = handCounts,
+		}
+		local move = deps.botAI.chooseMove(view, deps.botLevel, deps.rng)
+		if not engine.isLegalMove(s, move) then
+			move = view.legalMoves[1]
+		end
+		performMove(move)
+	end
+
+	beginTurn = function()
+		local s = state :: TableState
+		local index = s.currentPlayer
+		local delay: number
+		if isHumanControlled(index) then
+			delay = settings.turnSeconds
+			turnEndsAt = deps.now() + delay
+		else
+			delay = botDelay()
+			turnEndsAt = nil
+		end
+		setTimer("turn", delay, function()
+			-- ignore un timer devenu obsolète
+			if state == s then
+				playForSeat(index)
+			end
+		end)
+		broadcast()
+	end
+
+	local function enterDealing(newState: TableState)
+		clearTimer("turn")
+		state = newState
+		phase = "Dealing"
+		turnEndsAt = nil
+		broadcast()
+		setTimer("phase", settings.dealSeconds, function()
+			phase = "Playing"
+			beginTurn()
+		end)
+	end
+
+	local function startMatch()
+		clearTimer("fill")
+		for index, seat in seats do
+			if seat.occupant == "empty" then
+				makeBot(index)
+			end
+		end
+		enterDealing(engine.newMatch(deps.config, deps.deck, deps.rng))
+	end
+
+	local function updateWaiting()
+		if phase ~= "Waiting" then
+			return
+		end
+		local humans = countHumans()
+		if humans == 0 then
+			close()
+		elseif humans == playerCount then
+			startMatch()
+		else
+			if timers.fill == nil then
+				setTimer("fill", settings.botFillSeconds, startMatch)
+			end
+			broadcast()
+		end
+	end
+
+	-- Fin de partie : bots et absents libèrent leur place, retour en attente.
+	local function finishMatch()
+		for index, seat in seats do
+			if seat.occupant == "bot" or (seat.occupant == "human" and not seat.connected) then
+				clearTimer(`reconnect{index}`)
+				seats[index] = emptySeat()
+			end
+		end
+		state = nil
+		turnEndsAt = nil
+		phase = "Waiting"
+		updateWaiting()
+	end
+
+	local function seatUserIds(): { [number]: number }
+		local ids: { [number]: number } = {}
+		for index, seat in seats do
+			if seat.occupant == "human" and seat.userId then
+				ids[index] = seat.userId
+			end
+		end
+		return ids
+	end
+
+	performMove = function(move: Move)
+		local newState = engine.applyMove(state :: TableState, move)
+		state = newState
+		clearTimer("turn")
+		turnEndsAt = nil
+
+		if newState.phase == "Playing" then
+			beginTurn()
+		elseif newState.phase == "RoundEnd" then
+			phase = "RoundEnd"
+			broadcast()
+			setTimer("phase", settings.roundEndSeconds, function()
+				enterDealing(engine.nextRound(state :: TableState, deps.rng))
+			end)
+		else
+			phase = "MatchEnd"
+			broadcast()
+			local onMatchEnd = deps.onMatchEnd
+			if onMatchEnd and newState.matchResult then
+				onMatchEnd(newState.matchResult, seatUserIds())
+			end
+			setTimer("phase", settings.matchEndSeconds, finishMatch)
+		end
+	end
+
+	close = function()
+		if phase == "Closed" then
+			return
+		end
+		phase = "Closed"
+		for key in timers do
+			clearTimer(key)
+		end
+		state = nil
+		turnEndsAt = nil
+		local onClosed = deps.onClosed
+		if onClosed then
+			onClosed()
+		end
+	end
+
+	local gameTable: GameTable = {} :: any
+
+	function gameTable.addPlayer(player: PlayerHandle, userId: number, name: string): boolean
+		if phase == "Closed" then
+			return false
+		end
+
+		local index = seatOf(userId)
+		if index then
+			local seat = seats[index]
+			if seat.connected then
+				return true
+			end
+			-- reprise de la place : on lui renvoie sa main
+			seat.player = player
+			seat.name = name
+			seat.connected = true
+			clearTimer(`reconnect{index}`)
+			if phase == "Playing" and state and state.currentPlayer == index then
+				beginTurn()
+			else
+				broadcast()
+			end
+			return true
+		end
+
+		if phase ~= "Waiting" then
+			return false
+		end
+		for i, seat in seats do
+			if seat.occupant == "empty" then
+				seats[i] = { occupant = "human", player = player, userId = userId, name = name, connected = true }
+				updateWaiting()
+				return true
+			end
+		end
+		return false
+	end
+
+	function gameTable.removePlayer(userId: number)
+		local index = seatOf(userId)
+		if index == nil then
+			return
+		end
+		requestLog[userId] = nil
+		local seat = seats[index]
+
+		if phase == "Waiting" then
+			seats[index] = emptySeat()
+			updateWaiting()
+			return
+		end
+		if not seat.connected then
+			return
+		end
+
+		-- un bot joue à sa place ; la place lui reste réservée un moment
+		seat.connected = false
+		seat.player = nil
+		setTimer(`reconnect{index}`, settings.reconnectSeconds, function()
+			makeBot(index)
+			if countHumans() == 0 then
+				close()
+			else
+				broadcast()
+			end
+		end)
+
+		if phase == "Playing" and state and state.currentPlayer == index then
+			beginTurn()
+		else
+			broadcast()
+		end
+	end
+
+	function gameTable.hasReservedSeat(userId: number): boolean
+		local index = seatOf(userId)
+		return index ~= nil and not seats[index].connected
+	end
+
+	function gameTable.isJoinable(): boolean
+		if phase ~= "Waiting" then
+			return false
+		end
+		for _, seat in seats do
+			if seat.occupant == "empty" then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- Joueur autorisé : assis, connecté, et c'est son tour.
+	local function currentHumanSeat(userId: number): number?
+		local index = seatOf(userId)
+		local s = state
+		if index == nil or s == nil or phase ~= "Playing" then
+			return nil
+		end
+		if not isHumanControlled(index) or s.currentPlayer ~= index then
+			return nil
+		end
+		return index
+	end
+
+	function gameTable.handlePlay(userId: number, payload: any): boolean
+		if not allowRequest(userId) then
+			return false
+		end
+		local tileId, side = parsePlay(payload, #deps.deck)
+		if tileId == nil or currentHumanSeat(userId) == nil then
+			return false
+		end
+		-- coup reconstruit : rien du payload client n'atteint le moteur directement
+		local move: Move = { kind = "play", tileId = tileId, side = side }
+		if not engine.isLegalMove(state :: TableState, move) then
+			return false
+		end
+		performMove(move)
+		return true
+	end
+
+	function gameTable.handlePass(userId: number, payload: any): boolean
+		if not allowRequest(userId) then
+			return false
+		end
+		if payload ~= nil or currentHumanSeat(userId) == nil then
+			return false
+		end
+		local move: Move = { kind = "pass" }
+		if not engine.isLegalMove(state :: TableState, move) then
+			return false
+		end
+		performMove(move)
+		return true
+	end
+
+	function gameTable.getPhase(): TablePhase
+		return phase
+	end
+
+	function gameTable.getSeatOf(userId: number): number?
+		return seatOf(userId)
+	end
+
+	function gameTable.getState(): TableState?
+		return state
+	end
+
+	gameTable.close = close
+
+	return gameTable
+end
+
+return GameService

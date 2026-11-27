@@ -1,0 +1,3 @@
+--!strict
+-- À écrire.
+return {}
