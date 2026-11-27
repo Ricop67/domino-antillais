@@ -154,6 +154,7 @@ export type ClientView = {
 	turnEndsAt: number?, -- horloge serveur (workspace:GetServerTimeNow côté client)
 	legalMoves: { Move }, -- vide si ce n'est pas ton tour
 	lastAction: HistoryEntry?,
+	lastPower: number?, -- force de frappe du dernier domino posé (0 à 1), purement visuelle
 	roundNumber: number,
 	roundResult: RoundResult?,
 	matchResult: MatchResult?,
@@ -229,23 +230,49 @@ local function emptySeat(): Seat
 	return { occupant = "empty", player = nil, userId = nil, name = "", connected = false }
 end
 
--- Valide { tileId, side } envoyé par un client. Renvoie nil si mal formé.
-local function parsePlay(payload: any, deckSize: number): (number?, Side?)
+-- Force de frappe : purement visuelle (animation, son, secousse), jamais utilisée par les règles.
+GameService.DEFAULT_POWER = 0.5
+
+local function clampPower(value: any): number
+	if typeof(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
+		return GameService.DEFAULT_POWER
+	end
+	return math.clamp(value, 0, 1)
+end
+
+-- Force choisie pour un bot : plus fort sur un double et sur son dernier domino.
+local function botPower(hand: { Tile }, move: Move): number
+	local power = 0.35
+	for _, tile in hand do
+		if tile.id == move.tileId and tile.a == tile.b then
+			power += 0.3
+		end
+	end
+	if #hand == 1 then
+		power += 0.35
+	end
+	return math.clamp(power, 0, 1)
+end
+
+-- Valide { tileId, side, power? } envoyé par un client. Renvoie nil si mal formé.
+-- Une force invalide ne bloque pas le coup : elle est remplacée par la force par défaut.
+local function parsePlay(payload: any, deckSize: number): (number?, Side?, number)
 	if typeof(payload) ~= "table" then
-		return nil, nil
+		return nil, nil, GameService.DEFAULT_POWER
 	end
 	local tileId = rawget(payload, "tileId")
 	local side = rawget(payload, "side")
+	local power = clampPower(rawget(payload, "power"))
 	if typeof(tileId) ~= "number" or tileId ~= tileId or tileId % 1 ~= 0 then
-		return nil, nil -- pas un entier (NaN et infini compris)
+		return nil, nil, power -- pas un entier (NaN et infini compris)
 	end
 	if tileId < 1 or tileId > deckSize then
-		return nil, nil
+		return nil, nil, power
 	end
 	if side ~= "left" and side ~= "right" then
-		return nil, nil
+		return nil, nil, power
 	end
-	return tileId, side
+	return tileId, side, power
 end
 
 local function copyMove(move: Move): Move
@@ -277,6 +304,7 @@ function GameService.new(deps: Deps): GameTable
 
 	local phase: TablePhase = "Waiting"
 	local state: TableState? = nil
+	local lastPower: number? = nil
 	local turnEndsAt: number? = nil
 	local seats: { Seat } = {}
 	for i = 1, playerCount do
@@ -394,6 +422,7 @@ function GameService.new(deps: Deps): GameTable
 			turnEndsAt = turnEndsAt,
 			legalMoves = legalMoves,
 			lastAction = lastAction,
+			lastPower = if lastAction and lastAction.kind == "play" then lastPower else nil,
 			roundNumber = if s then s.roundNumber else 0,
 			roundResult = if s and s.roundResult then table.clone(s.roundResult) else nil,
 			matchResult = if s and s.matchResult then table.clone(s.matchResult) else nil,
@@ -432,7 +461,7 @@ function GameService.new(deps: Deps): GameTable
 	end
 
 	local close: () -> ()
-	local performMove: (move: Move) -> ()
+	local performMove: (move: Move, power: number?) -> ()
 	local beginTurn: () -> ()
 
 	-- Coup joué par le serveur : bot, joueur absent ou timeout.
@@ -461,7 +490,7 @@ function GameService.new(deps: Deps): GameTable
 		if not engine.isLegalMove(s, move) then
 			move = view.legalMoves[1]
 		end
-		performMove(move)
+		performMove(move, botPower(view.hand, move))
 	end
 
 	beginTurn = function()
@@ -547,9 +576,10 @@ function GameService.new(deps: Deps): GameTable
 		return ids
 	end
 
-	performMove = function(move: Move)
+	performMove = function(move: Move, power: number?)
 		local newState = engine.applyMove(state :: TableState, move)
 		state = newState
+		lastPower = if move.kind == "play" then power or GameService.DEFAULT_POWER else nil
 		clearTimer("turn")
 		turnEndsAt = nil
 
@@ -710,7 +740,7 @@ function GameService.new(deps: Deps): GameTable
 		if not allowRequest(userId) then
 			return false
 		end
-		local tileId, side = parsePlay(payload, #deps.deck)
+		local tileId, side, power = parsePlay(payload, #deps.deck)
 		if tileId == nil or currentHumanSeat(userId) == nil then
 			return false
 		end
@@ -719,7 +749,7 @@ function GameService.new(deps: Deps): GameTable
 		if not engine.isLegalMove(state :: TableState, move) then
 			return false
 		end
-		performMove(move)
+		performMove(move, power)
 		return true
 	end
 

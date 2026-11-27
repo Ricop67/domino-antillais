@@ -1,5 +1,8 @@
 --!strict
 -- Ma main : dominos cliquables dans l'ordre fourni par GameClient (déjà triés).
+-- Appui long sur un domino jouable : une jauge monte, relâcher plus tard = claquer plus fort.
+
+local TweenService = game:GetService("TweenService")
 
 local DominoTile = require(script.Parent.DominoTile)
 local GameClient = require(script.Parent.GameClient)
@@ -18,7 +21,8 @@ export type HandUI = {
 
 local HandUI = {}
 
-function HandUI.new(container: Frame, onTap: (tileId: number) -> ()): HandUI
+-- onTap reçoit la force de frappe (GameClient.powerFromHold).
+function HandUI.new(container: Frame, onTap: (tileId: number, power: number) -> ()): HandUI
 	local layout = Instance.new("UIListLayout")
 	layout.FillDirection = Enum.FillDirection.Horizontal
 	layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -28,6 +32,7 @@ function HandUI.new(container: Frame, onTap: (tileId: number) -> ()): HandUI
 	layout.Parent = container
 
 	local tiles: { [number]: DominoTile.TileGui } = {}
+	local playable: { [number]: boolean } = {}
 	local lastHand: { GameClient.HandTileModel } = {}
 	local lastTurn = false
 
@@ -53,8 +58,57 @@ function HandUI.new(container: Frame, onTap: (tileId: number) -> ()): HandUI
 				local created = DominoTile.create(model.a, model.b, true, true)
 				local tileId = model.id
 				local button = created.root :: TextButton
+
+				-- jauge de force, en bas du domino
+				local gauge = Instance.new("Frame")
+				gauge.Name = "PowerGauge"
+				gauge.AnchorPoint = Vector2.new(0, 1)
+				gauge.Position = UDim2.fromScale(0.08, 0.96)
+				gauge.Size = UDim2.fromScale(0, 0.05)
+				gauge.BackgroundColor3 = PLAYABLE
+				gauge.BorderSizePixel = 0
+				gauge.ZIndex = 5
+				gauge.Parent = created.face
+
+				local holdStart: number? = nil
+				local gaugeTween: Tween? = nil
+				local function resetGauge()
+					if gaugeTween then
+						gaugeTween:Cancel()
+						gaugeTween = nil
+					end
+					gauge.Size = UDim2.fromScale(0, 0.05)
+					created.scale.Scale = 1
+				end
+				button.InputBegan:Connect(function(input: InputObject)
+					local kind = input.UserInputType
+					if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then
+						return
+					end
+					if not playable[tileId] then
+						return
+					end
+					holdStart = os.clock()
+					resetGauge()
+					created.scale.Scale = 1.06
+					gaugeTween = TweenService:Create(
+						gauge,
+						TweenInfo.new(GameClient.HOLD_FOR_FULL_POWER, Enum.EasingStyle.Linear),
+						{ Size = UDim2.fromScale(0.84, 0.05) }
+					);
+					(gaugeTween :: Tween):Play()
+				end)
+				button.InputEnded:Connect(function(input: InputObject)
+					local kind = input.UserInputType
+					if kind == Enum.UserInputType.MouseButton1 or kind == Enum.UserInputType.Touch then
+						resetGauge()
+					end
+				end)
 				button.Activated:Connect(function()
-					onTap(tileId)
+					local held = if holdStart then os.clock() - holdStart else 0
+					holdStart = nil
+					resetGauge()
+					onTap(tileId, GameClient.powerFromHold(held))
 				end)
 				created.root.Parent = container
 				tiles[tileId] = created
@@ -74,6 +128,7 @@ function HandUI.new(container: Frame, onTap: (tileId: number) -> ()): HandUI
 				gui.stroke.Thickness = 1
 			end
 			gui.dim.Visible = isMyTurn and not model.playable and not model.selected
+			playable[model.id] = model.playable or model.selected
 		end
 
 		for tileId, tile in tiles do

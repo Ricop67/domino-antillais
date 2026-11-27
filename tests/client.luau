@@ -66,7 +66,7 @@ end
 
 -- Faux serveur ------------------------------------------------------------
 
-type Sent = { kind: string, tileId: number?, side: string? }
+type Sent = { kind: string, tileId: number?, side: string?, power: number? }
 
 type ClientHarness = {
 	clock: VirtualClock.Clock,
@@ -110,7 +110,7 @@ local function newClientHarness(): ClientHarness
 	}
 	h.client = GameClient.new({
 		sendPlay = function(payload)
-			table.insert(h.sent, { kind = "play", tileId = payload.tileId, side = payload.side })
+			table.insert(h.sent, { kind = "play", tileId = payload.tileId, side = payload.side, power = payload.power })
 		end,
 		sendPass = function()
 			table.insert(h.sent, { kind = "pass" })
@@ -828,6 +828,72 @@ test("tutoriel : textes courts et sans règle oubliée", function()
 	for _, word in { "boudé", "cochon", "capot", "plus petit total", "3 manches" } do
 		assert(string.find(all, word, 1, true) ~= nil, `le tutoriel ne parle pas de « {word} »`)
 	end
+end)
+
+print("Force de frappe")
+
+test("appui court = posé doux, appui long = claquement, borné à 1", function()
+	expect(GameClient.powerFromHold(0), GameClient.TAP_POWER, "toucher")
+	expect(GameClient.powerFromHold(GameClient.QUICK_TAP_SECONDS), GameClient.TAP_POWER, "toucher rapide")
+	expect(GameClient.powerFromHold(GameClient.HOLD_FOR_FULL_POWER), 1, "appui complet")
+	expect(GameClient.powerFromHold(5), 1, "appui très long")
+	expect(GameClient.powerFromHold(0 / 0), GameClient.TAP_POWER, "valeur invalide")
+	local previous = 0
+	for step = 0, 20 do
+		local power = GameClient.powerFromHold(step * 0.05)
+		assert(power >= previous, "la force ne baisse jamais quand on appuie plus longtemps")
+		previous = power
+	end
+end)
+
+test("la force part avec le coup, et reste gardée pendant le choix du côté", function()
+	local h = newClientHarness()
+	h.client.onGameState(myTurnView())
+	h.client.tapTile(tile(2, 6).id, 0.9)
+	expect(h.sent[1].power, 0.9, "force envoyée")
+
+	local both = newClientHarness()
+	local t = tile(2, 5)
+	both.client.onGameState(makeView({
+		currentSeat = 1,
+		hand = { t },
+		chain = { { tileId = tile(2, 2).id, left = 2, right = 2 }, { tileId = tile(2, 5).id + 1, left = 2, right = 5 } },
+		leftEnd = 2,
+		rightEnd = 5,
+		legalMoves = { play(t, "left"), play(t, "right") },
+	}))
+	expect(both.client.tapTile(t.id, 0.75), "choose", "choix du côté")
+	both.client.chooseSide("left")
+	expect(both.sent[1].power, 0.75, "force du premier appui")
+
+	local plain = newClientHarness()
+	plain.client.onGameState(myTurnView())
+	plain.client.tapTile(tile(2, 6).id)
+	expect(plain.sent[1].power, GameClient.TAP_POWER, "sans appui : posé doux")
+end)
+
+test("force du dernier domino posé transmise à l'affichage", function()
+	local h = newClientHarness()
+	local view = makeView({
+		currentSeat = 3,
+		lastAction = { player = 2, kind = "play", tileId = tile(2, 5).id, side = "left" },
+	}) :: any
+	view.lastPower = 0.8
+	h.client.onGameState(view)
+	expect((assert(h.model, "modèle")).lastPlacedPower, 0.8, "force")
+end)
+
+test("effets : plus on frappe fort, plus ça secoue, plus c'est fort et rapide", function()
+	local soft = EffectsConfig.slam(0)
+	local hard = EffectsConfig.slam(1)
+	assert(hard.lift > soft.lift, "élan plus haut")
+	assert(hard.slamSeconds < soft.slamSeconds and hard.slamSeconds > 0, "frappe plus rapide")
+	assert(hard.trembleStuds > soft.trembleStuds, "tremblement plus grand")
+	assert(hard.shakeScale > soft.shakeScale, "secousse plus forte")
+	assert(hard.volume > soft.volume and hard.volume <= 1, "son plus fort")
+	assert(hard.pitch < soft.pitch, "son plus grave")
+	expect(EffectsConfig.slam(7).lift, hard.lift, "force bornée à 1")
+	expect(EffectsConfig.slam(0 / 0).lift, EffectsConfig.slam(0.5).lift, "valeur invalide = moyenne")
 end)
 
 print(`\n{passed} réussis, {failed} échoués`)

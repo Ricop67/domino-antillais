@@ -34,7 +34,7 @@ local SHAKE_LABELS: { [ClientSettings.ShakeLevel]: string } = {
 }
 
 export type Actions = {
-	onTileTap: (tileId: number) -> (),
+	onTileTap: (tileId: number, power: number) -> (),
 	onSideChoice: (side: GameClient.Side) -> (),
 	onPass: () -> (),
 	getStatusText: () -> string,
@@ -43,7 +43,7 @@ export type Actions = {
 
 export type Options = {
 	settings: ClientSettings.Settings,
-	onTileLanded: (isMine: boolean) -> (),
+	onTileLanded: (isMine: boolean, power: number) -> (),
 }
 
 export type TableView = {
@@ -583,6 +583,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 				screenPoint = if isMine then hand.getTileCenter(placedId) else nil,
 				seatPosition = seatPosition,
 				isMine = isMine,
+				power = model.lastPlacedPower or 0.5,
 			}
 		end
 

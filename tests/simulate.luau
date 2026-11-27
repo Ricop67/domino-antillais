@@ -662,6 +662,70 @@ test("après la fin de partie : retour en attente puis nouvelle partie", functio
 	expect(h.game.getPhase(), "Dealing", "nouvelle partie")
 end)
 
+print("Force de frappe")
+
+test("force envoyée par le client : bornée, transmise à toute la table, invalide = défaut", function()
+	local h = startedHarness(16, 3)
+	local cur = assert(currentClient(h), "joueur courant")
+	local opening = lastView(cur).legalMoves[1]
+	expect(
+		h.game.handlePlay(cur.userId, { tileId = opening.tileId, side = opening.side, power = 7 }),
+		true,
+		"coup accepté"
+	)
+	for _, client in h.clients do
+		expect(lastView(client).lastPower, 1, "force bornée, vue par tous")
+	end
+
+	local h2 = startedHarness(17, 3)
+	local cur2 = assert(currentClient(h2), "joueur courant")
+	local move2 = lastView(cur2).legalMoves[1]
+	expect(
+		h2.game.handlePlay(cur2.userId, { tileId = move2.tileId, side = move2.side, power = "fort" }),
+		true,
+		"une force invalide ne bloque pas le coup"
+	)
+	expect(lastView(cur2).lastPower, GameService.DEFAULT_POWER, "force par défaut")
+end)
+
+test("force des bots : toujours transmise, entre 0 et 1", function()
+	local h = startedHarness(18, 1)
+	local seen = 0
+	for _ = 1, 60 do
+		h.clock.advance(SETTINGS.turnSeconds + 0.1)
+		local view = h.clients[1].last
+		local state = h.game.getState()
+		if view and state and view.lastAction and view.lastAction.kind == "play" then
+			local power = assert(view.lastPower, "force transmise")
+			assert(power >= 0 and power <= 1, "force bornée")
+			seen += 1
+		end
+		if h.game.getPhase() ~= "Playing" then
+			break
+		end
+	end
+	assert(seen > 0, "aucun coup observé")
+end)
+
+test("un passage n'a pas de force", function()
+	local h = startedHarness(19, 3)
+	local cur = assert(currentClient(h), "joueur courant")
+	local opening = lastView(cur).legalMoves[1]
+	h.game.handlePlay(cur.userId, { tileId = opening.tileId, side = opening.side, power = 0.9 })
+	-- fait jouer le serveur jusqu'à un passage
+	for _ = 1, 200 do
+		local last = lastView(h.clients[1]).lastAction
+		if last and last.kind == "pass" then
+			expect(lastView(h.clients[1]).lastPower, nil, "pas de force sur un passage")
+			return
+		end
+		h.clock.advance(SETTINGS.turnSeconds + 0.1)
+		if h.game.getPhase() ~= "Playing" then
+			return -- manche finie sans passage : rien à vérifier
+		end
+	end
+end)
+
 print(`\n{passed} réussis, {failed} échoués`)
 
 -- Simulation massive -------------------------------------------------------

@@ -28,11 +28,12 @@ export type PlacementSource = {
 	screenPoint: Vector2?, -- centre à l'écran (AbsolutePosition), ex. le domino dans ma main
 	seatPosition: GameClient.SeatPosition?, -- siège de l'adversaire qui l'a posé
 	isMine: boolean,
+	power: number, -- force de frappe (0 à 1)
 }
 
 export type BoardOptions = {
 	settings: ClientSettings.Settings,
-	onTileLanded: (isMine: boolean) -> (),
+	onTileLanded: (isMine: boolean, power: number) -> (),
 	-- centre à l'écran du panneau d'un adversaire (départ du vol en 2D)
 	getSeatPoint: (position: GameClient.SeatPosition) -> Vector2?,
 }
@@ -50,6 +51,7 @@ type ChainEntry = {
 	tween: Tween?,
 	flying: boolean,
 	isMine: boolean,
+	power: number,
 }
 
 local Board2D = {}
@@ -123,13 +125,30 @@ function Board2D.new(playerGui: PlayerGui, content: Frame, options: BoardOptions
 		return settings.get().effectsEnabled
 	end
 
-	-- Contact avec la table : son + secousse (via Effects), puis petit rebond.
+	-- Le claquement fait trembler les dominos déjà posés, selon la force.
+	local function tremble(except: ChainEntry)
+		local slam = EffectsConfig.slam(except.power)
+		for _, entry in chainTiles do
+			if entry ~= except and not entry.flying then
+				local root = entry.gui.root
+				root.Rotation = (math.random() * 2 - 1) * slam.trembleDegrees
+				TweenService:Create(
+					root,
+					TweenInfo.new(slam.trembleSeconds, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out),
+					{ Rotation = 0 }
+				):Play()
+			end
+		end
+	end
+
+	-- Contact avec la table : son + secousse (via Effects), écrasement, rebond et tremblement.
 	local function land(entry: ChainEntry)
 		entry.flying = false
 		entry.gui.root.ZIndex = 1
-		options.onTileLanded(entry.isMine)
+		options.onTileLanded(entry.isMine, entry.power)
 		if effectsOn() then
-			entry.gui.scale.Scale = EffectsConfig.LAND_SCALE
+			tremble(entry)
+			entry.gui.scale.Scale = EffectsConfig.slam(entry.power).landScale
 			TweenService:Create(
 				entry.gui.scale,
 				TweenInfo.new(EffectsConfig.BOUNCE_SECONDS, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
@@ -202,7 +221,7 @@ function Board2D.new(playerGui: PlayerGui, content: Frame, options: BoardOptions
 		tileGui.root.AnchorPoint = Vector2.new(0.5, 0.5)
 		tileGui.root.ZIndex = 1
 		tileGui.root.Parent = chainArea
-		return { gui = tileGui, signature = signature, tween = nil, flying = false, isMine = isMine }
+		return { gui = tileGui, signature = signature, tween = nil, flying = false, isMine = isMine, power = 0 }
 	end
 
 	local function startPoint(source: PlacementSource): Vector2?
@@ -248,6 +267,7 @@ function Board2D.new(playerGui: PlayerGui, content: Frame, options: BoardOptions
 				moveTile(entry, position, size)
 			else
 				local created = createEntry(laid, signature, laid.tileId == placedId and isMine)
+				created.power = if source then source.power else 0
 				chainTiles[laid.tileId] = created
 				local from = if laid.tileId == placedId and source then startPoint(source) else nil
 				if from and effectsOn() then
@@ -256,7 +276,7 @@ function Board2D.new(playerGui: PlayerGui, content: Frame, options: BoardOptions
 					created.gui.root.Position = position
 					created.gui.root.Size = size
 					if laid.tileId == placedId then
-						options.onTileLanded(isMine)
+						options.onTileLanded(isMine, created.power)
 					end
 				end
 			end

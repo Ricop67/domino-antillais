@@ -13,7 +13,7 @@ local GameClient = require(script.Parent.GameClient)
 export type Effects = {
 	hooks: GameClient.Hooks,
 	-- appelé par TableView quand un domino touche la table (fin de l'animation)
-	onTileLanded: (isMine: boolean) -> (),
+	onTileLanded: (isMine: boolean, power: number) -> (),
 	-- bulle de tchatche affichée : voix de la phrase si elle existe
 	onChat: (phraseId: string, isMine: boolean) -> (),
 	-- applique le décalage de secousse en pixels (interface en 2D, caméra en 3D)
@@ -57,12 +57,15 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		end
 	end
 
-	local function play(name: EffectsConfig.SoundName)
+	-- volume et vitesse de lecture relatifs (claquement plus fort et plus grave quand on frappe fort)
+	local function play(name: EffectsConfig.SoundName, volumeScale: number?, pitch: number?)
 		if not settings.get().soundEnabled then
 			return
 		end
 		local sound = sounds[name]
 		if sound then
+			sound.Volume = EffectsConfig.SOUND_VOLUME * (volumeScale or 1)
+			sound.PlaybackSpeed = pitch or 1
 			sound:Play()
 		end
 	end
@@ -83,9 +86,9 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 	end
 
 	-- Secousse amortie de l'interface (désactivée avec les animations ou au niveau "off").
-	local function shake()
+	local function shake(scale: number)
 		local values = settings.get()
-		local amplitude: number = EffectsConfig.SHAKE_PIXELS[values.shakeLevel] or 0
+		local amplitude: number = (EffectsConfig.SHAKE_PIXELS[values.shakeLevel] or 0) * scale
 		local apply = applyShake
 		if not values.effectsEnabled or amplitude <= 0 or apply == nil then
 			return
@@ -140,9 +143,10 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 
 	return {
 		hooks = hooks,
-		onTileLanded = function(_isMine: boolean)
-			play("clack")
-			shake()
+		onTileLanded = function(_isMine: boolean, power: number)
+			local slam = EffectsConfig.slam(power)
+			play("clack", slam.volume, slam.pitch)
+			shake(slam.shakeScale)
 		end,
 		onChat = function(phraseId: string, _isMine: boolean)
 			local voice = voices[phraseId]

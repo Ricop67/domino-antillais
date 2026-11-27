@@ -71,6 +71,7 @@ export type ClientView = {
 	turnEndsAt: number?,
 	legalMoves: { Move },
 	lastAction: HistoryEntry?,
+	lastPower: number?, -- force de frappe du dernier domino posé (0 à 1)
 	roundNumber: number,
 	roundResult: RoundResult?,
 	matchResult: MatchResult?,
@@ -150,6 +151,7 @@ export type DisplayModel = {
 	lastPlacedSide: Side?,
 	lastPlacedTileId: number?,
 	lastPlacedSeat: number?,
+	lastPlacedPower: number?,
 	sideChoice: SideChoice?,
 	banner: string?,
 	matchSummary: MatchSummary?, -- fin de partie uniquement
@@ -159,6 +161,7 @@ export type DisplayModel = {
 export type PlayPayload = {
 	tileId: number,
 	side: Side,
+	power: number, -- force de frappe (0 à 1), purement visuelle
 }
 
 export type Deps = {
@@ -176,7 +179,8 @@ export type TapResult = "sent" | "choose" | "cancelled" | "invalid" | "ignored"
 
 export type GameClient = {
 	onGameState: (view: ClientView) -> (),
-	tapTile: (tileId: number) -> TapResult,
+	-- power : force de frappe (appui long), voir GameClient.powerFromHold
+	tapTile: (tileId: number, power: number?) -> TapResult,
 	chooseSide: (side: Side) -> boolean,
 	cancelChoice: () -> (),
 	pressPass: () -> boolean,
@@ -189,6 +193,21 @@ local GameClient = {}
 GameClient.AUTO_PASS_SECONDS = 1.5
 -- Sans réponse du serveur dans ce délai, on peut renvoyer une requête.
 GameClient.REQUEST_TIMEOUT_SECONDS = 2
+
+-- Force de frappe selon la durée d'appui sur le domino : toucher vite = posé doux,
+-- garder le doigt jusqu'à HOLD_FOR_FULL_POWER = gros claquement.
+GameClient.HOLD_FOR_FULL_POWER = 0.8
+GameClient.TAP_POWER = 0.2
+GameClient.QUICK_TAP_SECONDS = 0.12
+
+function GameClient.powerFromHold(seconds: number): number
+	if seconds ~= seconds or seconds <= GameClient.QUICK_TAP_SECONDS then
+		return GameClient.TAP_POWER
+	end
+	local progress = (seconds - GameClient.QUICK_TAP_SECONDS)
+		/ (GameClient.HOLD_FOR_FULL_POWER - GameClient.QUICK_TAP_SECONDS)
+	return math.clamp(GameClient.TAP_POWER + progress * (1 - GameClient.TAP_POWER), GameClient.TAP_POWER, 1)
+end
 
 -- Place des adversaires selon leur écart avec moi (sens du jeu : vers la droite).
 local POSITIONS: { [number]: { SeatPosition } } = {
@@ -339,6 +358,7 @@ local function emptyModel(): DisplayModel
 		lastPlacedSide = nil,
 		lastPlacedTileId = nil,
 		lastPlacedSeat = nil,
+		lastPlacedPower = nil,
 		sideChoice = nil,
 		banner = "Connexion…",
 		matchSummary = nil,
@@ -374,6 +394,7 @@ function GameClient.new(deps: Deps): GameClient
 	local actionKey = ""
 	local waiting = false -- requête envoyée, en attente du serveur
 	local sideChoice: number? = nil
+	local pendingPower = GameClient.TAP_POWER -- force gardée pendant le choix du côté
 	local cancelAutoPass: (() -> ())? = nil
 	local cancelRequestTimer: (() -> ())? = nil
 
@@ -437,6 +458,7 @@ function GameClient.new(deps: Deps): GameClient
 			lastPlacedSide = if last and last.kind == "play" then last.side else nil,
 			lastPlacedTileId = if last and last.kind == "play" then last.tileId else nil,
 			lastPlacedSeat = if last and last.kind == "play" then last.player else nil,
+			lastPlacedPower = if last and last.kind == "play" then v.lastPower else nil,
 			sideChoice = choice,
 			banner = bannerOf(v),
 			matchSummary = summaryOf(v),
@@ -466,7 +488,7 @@ function GameClient.new(deps: Deps): GameClient
 	end
 
 	-- Une seule requête à la fois ; verrou levé par la vue suivante ou après le délai.
-	local function sendMove(move: Move)
+	local function sendMove(move: Move, power: number?)
 		clearRequest()
 		stopAutoPass()
 		sideChoice = nil
@@ -479,7 +501,11 @@ function GameClient.new(deps: Deps): GameClient
 		if move.kind == "pass" then
 			deps.sendPass()
 		else
-			deps.sendPlay({ tileId = move.tileId :: number, side = move.side :: Side })
+			deps.sendPlay({
+				tileId = move.tileId :: number,
+				side = move.side :: Side,
+				power = math.clamp(power or GameClient.TAP_POWER, 0, 1),
+			})
 		end
 		notify()
 	end
@@ -554,7 +580,7 @@ function GameClient.new(deps: Deps): GameClient
 		notify()
 	end
 
-	function client.tapTile(tileId: number): TapResult
+	function client.tapTile(tileId: number, power: number?): TapResult
 		local v = view
 		if v == nil or not isMyTurn(v) or waiting then
 			return "ignored"
@@ -571,9 +597,10 @@ function GameClient.new(deps: Deps): GameClient
 		end
 		-- deux côtés possibles : on demande, sauf si les deux bouts sont identiques
 		if #moves == 1 or v.leftEnd == v.rightEnd then
-			sendMove(moves[1])
+			sendMove(moves[1], power)
 			return "sent"
 		end
+		pendingPower = power or GameClient.TAP_POWER
 		sideChoice = tileId
 		notify()
 		return "choose"
@@ -587,7 +614,7 @@ function GameClient.new(deps: Deps): GameClient
 		end
 		for _, move in movesFor(v, tileId) do
 			if move.side == side then
-				sendMove(move)
+				sendMove(move, pendingPower)
 				return true
 			end
 		end

@@ -86,8 +86,8 @@ local client = GameClient.new({
 })
 
 view = TableView.new(playerGui, {
-	onTileTap = function(tileId: number)
-		client.tapTile(tileId)
+	onTileTap = function(tileId: number, power: number)
+		client.tapTile(tileId, power)
 	end,
 	onSideChoice = function(side: GameClient.Side)
 		client.chooseSide(side)

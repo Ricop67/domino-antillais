@@ -62,6 +62,34 @@ EffectsConfig.LAND_SCALE = 0.9 -- écrasé au contact
 EffectsConfig.BOUNCE_SECONDS = 0.28 -- rebond vers la taille normale
 EffectsConfig.RELAYOUT_SECONDS = 0.2 -- quand la chaîne se réorganise
 
+-- Tout ce qui dépend de la force de frappe (0 = posé doux, 1 = gros claquement).
+export type Slam = {
+	lift: number, -- 3D : hauteur de l'élan au-dessus de la place (studs)
+	slamSeconds: number, -- durée de la frappe (plus courte = plus fort)
+	landScale: number, -- 2D : écrasement au contact
+	trembleStuds: number, -- 3D : déplacement des dominos déjà posés
+	trembleDegrees: number, -- rotation des dominos déjà posés
+	trembleSeconds: number,
+	shakeScale: number, -- multiplie l'amplitude de la secousse réglée
+	volume: number, -- multiplie le volume du claquement
+	pitch: number, -- vitesse de lecture : plus grave quand ça frappe fort
+}
+
+function EffectsConfig.slam(power: number): Slam
+	local p = if power ~= power then 0.5 else math.clamp(power, 0, 1)
+	return {
+		lift = 0.4 + 1.1 * p,
+		slamSeconds = 0.22 - 0.12 * p,
+		landScale = 0.95 - 0.12 * p,
+		trembleStuds = 0.01 + 0.06 * p,
+		trembleDegrees = 1 + 7 * p,
+		trembleSeconds = 0.35 + 0.25 * p,
+		shakeScale = 0.35 + 0.95 * p,
+		volume = 0.45 + 0.55 * p,
+		pitch = 1.08 - 0.15 * p,
+	}
+end
+
 -- Renvoie l'identifiant Roblox complet, ou nil si vide ou invalide.
 function EffectsConfig.toAssetId(value: string): string?
 	local trimmed = string.match(value, "^%s*(.-)%s*$") or ""

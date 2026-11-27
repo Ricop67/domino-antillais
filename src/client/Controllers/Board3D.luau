@@ -1,8 +1,10 @@
 --!strict
 -- Table 3D construite par code (aucun modèle) : sol, table en bois, nappe madras, lampe chaude,
 -- dominos en Parts, chaîne en serpentin (TableLayout3D), dominos debout des adversaires, caméra scriptée.
+-- Pose : une main amène le domino et le claque ; la force fait trembler les dominos déjà posés.
 -- Même interface que Board2D. Tout est créé côté client : rien n'est répliqué.
 
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
@@ -11,6 +13,7 @@ local ChainLayout = require(script.Parent.ChainLayout)
 local DominoTile = require(script.Parent.DominoTile)
 local EffectsConfig = require(script.Parent.EffectsConfig)
 local GameClient = require(script.Parent.GameClient)
+local HandAnimator3D = require(script.Parent.HandAnimator3D)
 local MadrasBackground = require(script.Parent.MadrasBackground)
 local TableLayout3D = require(script.Parent.TableLayout3D)
 
@@ -26,12 +29,11 @@ local DIVIDER = Color3.fromRGB(70, 58, 44)
 local LAMP = Color3.fromRGB(255, 214, 170)
 local LEFT_CHOICE = Color3.fromRGB(0, 186, 230)
 local RIGHT_CHOICE = Color3.fromRGB(226, 70, 168)
+local SKIN_DEFAULT = Color3.fromRGB(141, 85, 54) -- mains des adversaires (et la mienne sans avatar)
 
 local CLOTH_PIXELS_PER_STUD = 40
 local SHAKE_STUDS_PER_PIXEL = 0.012
 local START_HEIGHT = 1.2 -- hauteur de départ du vol au-dessus du plateau
-local HOVER_HEIGHT = 0.9 -- au-dessus de sa place, juste avant de tomber
-local BOUNCE_IMPACT = 0.36 -- part du rebond (Bounce) où le domino touche la table la première fois
 local SURFACE_Y = 0.06 -- dessus du tapis de jeu
 local RENDER_STEP = "DominoCamera3D"
 
@@ -41,6 +43,9 @@ type TileEntry = {
 	tween: Tween?,
 	flying: boolean,
 	isMine: boolean,
+	power: number, -- force de frappe de la pose
+	rest: CFrame, -- place sur la table
+	cancelHand: (() -> ())?, -- arrête l'animation de la main en cours
 	token: number, -- invalide les rappels d'une animation remplacée
 }
 
@@ -228,6 +233,8 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 
 	local tiles: { [number]: TileEntry } = {}
 	local rows: { [string]: { Part } } = {}
+	local standingRest: { [BasePart]: CFrame } = {} -- place des dominos debout (pour le tremblement)
+	local random = Random.new()
 	local connections: { RBXScriptConnection } = {}
 
 	-- Caméra : derrière mon siège, recadrée quand l'écran change (rotation, fenêtre).
@@ -299,10 +306,60 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		return body
 	end
 
-	-- Contact avec la table : son + secousse (via Effects).
+	local function skinColor(isMine: boolean): Color3
+		if isMine then
+			local character = Players.LocalPlayer.Character
+			local bodyColors = if character then character:FindFirstChildOfClass("BodyColors") else nil
+			if bodyColors then
+				return bodyColors.RightArmColor3
+			end
+		end
+		return SKIN_DEFAULT
+	end
+
+	-- Décale un peu une pièce puis la ramène à sa place en vibrant.
+	local function jiggle(part: BasePart, rest: CFrame, slam: EffectsConfig.Slam): Tween
+		local offset = slam.trembleStuds
+		local angle = math.rad(slam.trembleDegrees)
+		part.CFrame = rest
+			* CFrame.new(random:NextNumber(-offset, offset), 0, random:NextNumber(-offset, offset))
+			* CFrame.Angles(0, random:NextNumber(-angle, angle), 0)
+		local tween = TweenService:Create(
+			part,
+			TweenInfo.new(slam.trembleSeconds, Enum.EasingStyle.Elastic, Enum.EasingDirection.Out),
+			{ CFrame = rest }
+		)
+		tween:Play()
+		return tween
+	end
+
+	-- Le claquement fait trembler les dominos déjà posés et ceux des adversaires, selon la force.
+	local function tremble(except: TileEntry)
+		if not effectsOn() then
+			return
+		end
+		local slam = EffectsConfig.slam(except.power)
+		for _, entry in tiles do
+			if entry ~= except and not entry.flying and entry.tween == nil and entry.cancelHand == nil then
+				local tween = jiggle(entry.body, entry.rest, slam)
+				entry.tween = tween
+				tween.Completed:Connect(function()
+					if entry.tween == tween then
+						entry.tween = nil
+					end
+				end)
+			end
+		end
+		for part, rest in standingRest do
+			jiggle(part, rest, slam)
+		end
+	end
+
+	-- Contact avec la table : son + secousse (via Effects), tremblement.
 	local function land(entry: TileEntry)
 		entry.flying = false
-		options.onTileLanded(entry.isMine)
+		options.onTileLanded(entry.isMine, entry.power)
+		tremble(entry)
 	end
 
 	local function stopTween(entry: TileEntry)
@@ -312,12 +369,18 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		if tween then
 			tween:Cancel()
 		end
+		local cancelHand = entry.cancelHand
+		entry.cancelHand = nil
+		if cancelHand then
+			cancelHand()
+		end
 		if entry.flying then
 			land(entry)
 		end
 	end
 
 	local function moveTile(entry: TileEntry, rest: CFrame)
+		entry.rest = rest
 		if (entry.body.Position - rest.Position).Magnitude < 0.001 and not entry.flying then
 			return
 		end
@@ -335,37 +398,25 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		end
 	end
 
-	-- Vol : de la main (ou du bord de l'adversaire) jusqu'au-dessus de sa place, puis chute avec rebond.
-	local function fly(entry: TileEntry, from: Vector3, rest: CFrame)
+	-- La main amène le domino de la main du joueur (ou du bord de l'adversaire) et le claque.
+	local function placeWithHand(entry: TileEntry, from: Vector3, unit: number)
 		entry.flying = true
 		entry.token += 1
 		local token = entry.token
-		entry.body.CFrame = CFrame.new(from)
-		local hover = rest + Vector3.new(0, HOVER_HEIGHT, 0)
-		local travel = TweenService:Create(
-			entry.body,
-			TweenInfo.new(EffectsConfig.FLY_SECONDS, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-			{ CFrame = hover }
-		)
-		entry.tween = travel
-		travel.Completed:Connect(function(state: Enum.PlaybackState)
-			if state ~= Enum.PlaybackState.Completed or entry.token ~= token then
-				return
-			end
-			local drop = TweenService:Create(
-				entry.body,
-				TweenInfo.new(EffectsConfig.BOUNCE_SECONDS, Enum.EasingStyle.Bounce, Enum.EasingDirection.Out),
-				{ CFrame = rest }
-			)
-			entry.tween = drop
-			drop:Play()
-			task.delay(EffectsConfig.BOUNCE_SECONDS * BOUNCE_IMPACT, function()
+		entry.cancelHand = HandAnimator3D.place({
+			parent = folder,
+			body = entry.body,
+			from = from,
+			rest = entry.rest,
+			power = entry.power,
+			color = skinColor(entry.isMine),
+			unit = unit,
+			onImpact = function()
 				if entry.token == token and entry.flying then
 					land(entry)
 				end
-			end)
-		end)
-		travel:Play()
+			end,
+		})
 	end
 
 	-- Point de départ du vol, dans le monde.
@@ -397,21 +448,22 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			local parts = rows[position] or {}
 			if #parts ~= count then
 				for _, part in parts do
+					standingRest[part] = nil
 					part:Destroy()
 				end
 				parts = {}
 				for _, standing in TableLayout3D.seatRow(position, count) do
-					table.insert(
-						parts,
-						newPart(
-							rowsFolder,
-							"Back",
-							Vector3.new(standing.sizeX, standing.sizeY, standing.sizeZ),
-							at(standing.x, SURFACE_Y + standing.sizeY / 2, standing.z),
-							BACK,
-							Enum.Material.SmoothPlastic
-						)
+					local rest = at(standing.x, SURFACE_Y + standing.sizeY / 2, standing.z)
+					local part = newPart(
+						rowsFolder,
+						"Back",
+						Vector3.new(standing.sizeX, standing.sizeY, standing.sizeZ),
+						rest,
+						BACK,
+						Enum.Material.SmoothPlastic
 					)
+					standingRest[part] = rest
+					table.insert(parts, part)
 				end
 				rows[position] = parts
 			end
@@ -447,6 +499,9 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 					tween = nil,
 					flying = false,
 					isMine = false,
+					power = 0,
+					rest = rest,
+					cancelHand = nil,
 					token = 0,
 				}
 			elseif entry then
@@ -458,14 +513,17 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 					tween = nil,
 					flying = false,
 					isMine = tile.tileId == placedId and isMine,
+					power = if source then source.power else 0,
+					rest = rest,
+					cancelHand = nil,
 					token = 0,
 				}
 				tiles[tile.tileId] = created
 				if tile.tileId == placedId and source then
 					if effectsOn() then
-						fly(created, worldStart(source), rest)
+						placeWithHand(created, worldStart(source), chain3d.unit)
 					else
-						options.onTileLanded(isMine)
+						options.onTileLanded(isMine, source.power)
 					end
 				end
 			end

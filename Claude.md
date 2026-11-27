@@ -44,6 +44,7 @@ src/
                   TutorialClient.luau (tutoriel 30 s, testable) + TutorialView.luau,
                   ChainLayout.luau, TableLayout3D.luau, DeviceProfile.luau, ClientSettings.luau,
                   EffectsConfig.luau (purs, testés sous Lune),
+                  HandAnimator3D.luau (main 3D qui pose et claque le domino),
                   TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,
                   même interface, choisie par le réglage Affichage), HandUI.luau, DominoTile.luau, MadrasBackground.luau,
                   Effects.luau (sons + secousse + voix de tchatche, SoundIds dans EffectsConfig),
