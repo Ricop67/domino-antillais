@@ -114,6 +114,23 @@ export type SideChoice = {
 	rightEnd: number,
 }
 
+-- Écran de fin de partie.
+export type MatchSummaryRow = {
+	name: string,
+	score: number, -- manches gagnées
+	isMe: boolean,
+	isWinner: boolean,
+	isCochon: boolean,
+}
+
+export type MatchSummary = {
+	title: string,
+	capot: boolean,
+	iWon: boolean,
+	iAmCochon: boolean,
+	rows: { MatchSummaryRow }, -- du meilleur score au plus faible
+}
+
 -- Tout ce que l'écran affiche, déjà calculé.
 export type DisplayModel = {
 	phase: TablePhase | "Connecting",
@@ -135,6 +152,7 @@ export type DisplayModel = {
 	lastPlacedSeat: number?,
 	sideChoice: SideChoice?,
 	banner: string?,
+	matchSummary: MatchSummary?, -- fin de partie uniquement
 	roundNumber: number,
 }
 
@@ -224,6 +242,38 @@ local function turnKeyOf(view: ClientView): string
 	return `Playing:{view.currentSeat}:{actionKeyOf(view)}`
 end
 
+local function summaryOf(view: ClientView): MatchSummary?
+	local result = view.matchResult
+	if view.phase ~= "MatchEnd" or result == nil then
+		return nil
+	end
+	local mySeat = view.yourSeat
+	local rows: { MatchSummaryRow } = {}
+	for seat, info in view.seats do
+		table.insert(rows, {
+			name = if seat == mySeat then "Toi" else info.name,
+			score = info.score,
+			isMe = seat == mySeat,
+			isWinner = seat == result.winner,
+			isCochon = table.find(result.cochons, seat) ~= nil,
+		})
+	end
+	table.sort(rows, function(a, b)
+		if a.score ~= b.score then
+			return a.score > b.score
+		end
+		return a.isMe and not b.isMe
+	end)
+	local iWon = result.winner == mySeat
+	return {
+		title = if iWon then "Tu gagnes la partie !" else `{nameOf(view, result.winner)} gagne la partie !`,
+		capot = result.capot,
+		iWon = iWon,
+		iAmCochon = table.find(result.cochons, mySeat) ~= nil,
+		rows = rows,
+	}
+end
+
 local function cochonNames(view: ClientView, result: MatchResult): string
 	local names: { string } = {}
 	for _, seat in result.cochons do
@@ -291,6 +341,7 @@ local function emptyModel(): DisplayModel
 		lastPlacedSeat = nil,
 		sideChoice = nil,
 		banner = "Connexion…",
+		matchSummary = nil,
 		roundNumber = 0,
 	}
 end
@@ -388,6 +439,7 @@ function GameClient.new(deps: Deps): GameClient
 			lastPlacedSeat = if last and last.kind == "play" then last.player else nil,
 			sideChoice = choice,
 			banner = bannerOf(v),
+			matchSummary = summaryOf(v),
 			roundNumber = v.roundNumber,
 		}
 	end

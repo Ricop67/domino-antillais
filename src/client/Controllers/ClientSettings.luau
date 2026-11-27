@@ -12,6 +12,7 @@ export type Values = {
 	effectsEnabled: boolean, -- animations de pose et secousse
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
+	tutorialSeen: boolean, -- tutoriel de 30 s déjà vu (sauvegardé avec les réglages)
 }
 
 export type Settings = {
@@ -21,6 +22,7 @@ export type Settings = {
 	setEffectsEnabled: (enabled: boolean) -> (),
 	setShakeLevel: (level: ShakeLevel) -> (),
 	setSoundEnabled: (enabled: boolean) -> (),
+	setTutorialSeen: (seen: boolean) -> (),
 	-- renvoie une fonction pour se désabonner
 	onChanged: (callback: (values: Values) -> ()) -> () -> (),
 }
@@ -33,6 +35,7 @@ ClientSettings.DEFAULTS = table.freeze({
 	effectsEnabled = true,
 	shakeLevel = "soft",
 	soundEnabled = true,
+	tutorialSeen = false,
 } :: Values)
 
 local SHAKE_CYCLE: { ShakeLevel } = { "strong", "soft", "off" }
@@ -51,6 +54,7 @@ function ClientSettings.new(initial: Values?): Settings
 		effectsEnabled = base.effectsEnabled,
 		shakeLevel = base.shakeLevel,
 		soundEnabled = base.soundEnabled,
+		tutorialSeen = base.tutorialSeen,
 	}
 	local listeners: { (values: Values) -> () } = {}
 
@@ -94,6 +98,12 @@ function ClientSettings.new(initial: Values?): Settings
 		setSoundEnabled = function(enabled: boolean)
 			if values.soundEnabled ~= enabled then
 				values.soundEnabled = enabled
+				changed()
+			end
+		end,
+		setTutorialSeen = function(seen: boolean)
+			if values.tutorialSeen ~= seen then
+				values.tutorialSeen = seen
 				changed()
 			end
 		end,

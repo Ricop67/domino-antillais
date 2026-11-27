@@ -104,8 +104,14 @@ end)
 
 print("Réglages envoyés par le client")
 
-local VALID =
-	{ viewMode = "2d", viewModeChosen = true, effectsEnabled = false, shakeLevel = "off", soundEnabled = true }
+local VALID = {
+	viewMode = "2d",
+	viewModeChosen = true,
+	effectsEnabled = false,
+	shakeLevel = "off",
+	soundEnabled = true,
+	tutorialSeen = true,
+}
 
 test("réglages valides : recopiés tels quels", function()
 	local settings = assert(PlayerStats.validateSettings(VALID), "valides")
@@ -127,6 +133,7 @@ test("réglages invalides : refusés en entier", function()
 		with("effectsEnabled", "oui"),
 		with("soundEnabled", 1),
 		with("viewModeChosen", nil),
+		with("tutorialSeen", "oui"),
 	}
 	for index, payload in bad do
 		expect(PlayerStats.validateSettings(payload), nil, `cas {index}`)
@@ -194,8 +201,14 @@ end
 
 test("réglages sauvegardés appliqués au chargement, sans renvoi au serveur", function()
 	local data = PlayerStats.publicView(PlayerStats.template()) :: any
-	data.settings =
-		{ viewMode = "2d", viewModeChosen = true, effectsEnabled = false, shakeLevel = "strong", soundEnabled = false }
+	data.settings = {
+		viewMode = "2d",
+		viewModeChosen = true,
+		effectsEnabled = false,
+		shakeLevel = "strong",
+		soundEnabled = false,
+		tutorialSeen = true,
+	}
 	local fresh = newClient()
 	fresh.client.onPlayerData(data)
 	local values = fresh.settings.get()
@@ -204,6 +217,7 @@ test("réglages sauvegardés appliqués au chargement, sans renvoi au serveur", 
 	expect(values.effectsEnabled, false, "animations")
 	expect(values.shakeLevel, "strong", "secousse")
 	expect(values.soundEnabled, false, "sons")
+	expect(values.tutorialSeen, true, "tutoriel déjà vu")
 	fresh.clock.advance(5)
 	expect(#fresh.sent, 0, "rien renvoyé au chargement")
 end)

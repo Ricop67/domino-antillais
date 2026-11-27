@@ -12,6 +12,7 @@ export type SavedSettings = {
 	effectsEnabled: boolean,
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
+	tutorialSeen: boolean,
 }
 
 export type Stats = {
@@ -81,6 +82,7 @@ function PlayerStats.template(): ProfileData
 			effectsEnabled = true,
 			shakeLevel = "soft",
 			soundEnabled = true,
+			tutorialSeen = false,
 		},
 	}
 end
@@ -142,6 +144,7 @@ function PlayerStats.validateSettings(payload: any): SavedSettings?
 	local effectsEnabled = rawget(payload, "effectsEnabled")
 	local shakeLevel = rawget(payload, "shakeLevel")
 	local soundEnabled = rawget(payload, "soundEnabled")
+	local tutorialSeen = rawget(payload, "tutorialSeen")
 	if typeof(viewMode) ~= "string" or not VIEW_MODES[viewMode] then
 		return nil
 	end
@@ -152,6 +155,7 @@ function PlayerStats.validateSettings(payload: any): SavedSettings?
 		typeof(viewModeChosen) ~= "boolean"
 		or typeof(effectsEnabled) ~= "boolean"
 		or typeof(soundEnabled) ~= "boolean"
+		or typeof(tutorialSeen) ~= "boolean"
 	then
 		return nil
 	end
@@ -161,6 +165,7 @@ function PlayerStats.validateSettings(payload: any): SavedSettings?
 		effectsEnabled = effectsEnabled,
 		shakeLevel = shakeLevel,
 		soundEnabled = soundEnabled,
+		tutorialSeen = tutorialSeen,
 	}
 end
 

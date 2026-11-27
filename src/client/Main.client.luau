@@ -19,6 +19,8 @@ local PlayerDataClient = require(Controllers.PlayerDataClient)
 local QuickChat = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("QuickChat"))
 local QuickChatWheel = require(Controllers.QuickChatWheel)
 local TableView = require(Controllers.TableView)
+local TutorialClient = require(Controllers.TutorialClient)
+local TutorialView = require(Controllers.TutorialView)
 
 -- mobile : pas de joystick ni d'inventaire par-dessus la main, écran en paysage
 GuiService.TouchControlsEnabled = false
@@ -107,7 +109,24 @@ effects.setShakeApplier(view.applyShake)
 
 view.render(client.getModel())
 
+-- Tutoriel de 30 s : à la première table, ou depuis « Comment jouer ? » dans le menu.
+local tutorialView: TutorialView.TutorialView
+local tutorial = TutorialClient.new({
+	schedule = schedule,
+	onChanged = function(model: TutorialClient.TutorialModel)
+		tutorialView.render(model)
+	end,
+	markSeen = function()
+		settings.setTutorialSeen(true)
+	end,
+})
+tutorialView = TutorialView.new(playerGui, {
+	onNext = tutorial.next,
+	onSkip = tutorial.skip,
+})
+
 lobbyView = LobbyView.new(playerGui, {
+	onHowToPlay = tutorial.start,
 	onPlay = function()
 		lobby.play()
 	end,
@@ -155,7 +174,12 @@ Remotes.ChatBubble.OnClientEvent:Connect(function(message: any)
 	effects.onChat(phrase.id, seat == client.getModel().mySeat)
 end)
 
-Remotes.LobbyState.OnClientEvent:Connect(lobby.onLobbyState)
+Remotes.LobbyState.OnClientEvent:Connect(function(state: LobbyClient.LobbyState)
+	lobby.onLobbyState(state)
+	if state.status == "seated" then
+		tutorial.onSeated(settings.get().tutorialSeen, playerData.isLoaded())
+	end
+end)
 Remotes.GameState.OnClientEvent:Connect(function(gameView: GameClient.ClientView)
 	lobby.onTablePhase(gameView.phase)
 	client.onGameState(gameView)

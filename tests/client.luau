@@ -15,6 +15,7 @@ local RulesEngine = require("../src/shared/Rules/RulesEngine")
 local TileDefs = require("../src/shared/Rules/TileDefs")
 local VirtualClock = require("./lib/VirtualClock")
 local RealChains = require("./lib/RealChains")
+local TutorialClient = require("../src/client/Controllers/TutorialClient")
 local makeRng = require("./lib/Rng")
 
 type ClientView = GameClient.ClientView
@@ -713,6 +714,119 @@ end)
 test("config des sons : chaque valeur est vide ou un identifiant valide", function()
 	for name, id in EffectsConfig.SOUND_IDS do
 		assert(id == "" or EffectsConfig.toAssetId(id) ~= nil, `SoundId invalide pour {name} : {id}`)
+	end
+end)
+
+print("Fin de partie et tutoriel")
+
+test("écran de fin : titre, capot, classement, gagnant et cochons", function()
+	local h = newClientHarness()
+	h.client.onGameState(makeView({ currentSeat = 2 }))
+	h.client.onGameState(makeView({
+		phase = "MatchEnd",
+		roundNumber = 3,
+		scores = { 0, 3, 0 },
+		roundResult = { reason = "domino", winner = 2, pipTotals = { 9, 0, 4 } },
+		matchResult = { winner = 2, cochons = { 1, 3 }, capot = true },
+	}))
+	local summary = assert((assert(h.model, "modèle")).matchSummary, "résumé")
+	expect(summary.title, "Bèl gagne la partie !", "titre")
+	expect(summary.capot, true, "capot")
+	expect(summary.iWon, false, "pas gagné")
+	expect(summary.iAmCochon, true, "je suis cochon")
+	expect(#summary.rows, 3, "trois joueurs")
+	expect(summary.rows[1].name, "Bèl", "le gagnant en tête")
+	expect(summary.rows[1].isWinner, true, "étiquette gagnant")
+	expect(summary.rows[2].name, "Toi", "à égalité, moi avant les autres")
+	expect(summary.rows[2].isCochon, true, "étiquette cochon")
+	h.client.onGameState(makeView({ phase = "Waiting" }))
+	expect((assert(h.model, "modèle")).matchSummary, nil, "disparaît après la fin de partie")
+end)
+
+test("écran de fin : victoire sans capot", function()
+	local h = newClientHarness()
+	h.client.onGameState(makeView({
+		phase = "MatchEnd",
+		scores = { 3, 1, 0 },
+		matchResult = { winner = 1, cochons = { 3 }, capot = false },
+	}))
+	local summary = assert((assert(h.model, "modèle")).matchSummary, "résumé")
+	expect(summary.title, "Tu gagnes la partie !", "titre")
+	expect(summary.iWon, true, "gagné")
+	expect(summary.capot, false, "pas de capot")
+	expect(summary.rows[1].isMe, true, "moi en tête")
+end)
+
+type TutorialHarness = {
+	clock: VirtualClock.Clock,
+	tutorial: TutorialClient.TutorialClient,
+	model: TutorialClient.TutorialModel?,
+	seenCount: number,
+}
+
+local function newTutorial(): TutorialHarness
+	local clock = VirtualClock.new()
+	local h: TutorialHarness = { clock = clock, tutorial = nil :: any, model = nil, seenCount = 0 }
+	h.tutorial = TutorialClient.new({
+		schedule = clock.schedule,
+		onChanged = function(model)
+			h.model = model
+		end,
+		markSeen = function()
+			h.seenCount += 1
+		end,
+	})
+	return h
+end
+
+test("tutoriel : 5 cartes de 6 s, soit 30 s en tout, puis marqué comme vu", function()
+	expect(#TutorialClient.STEPS * TutorialClient.STEP_SECONDS, 30, "durée totale")
+	local h = newTutorial()
+	expect(h.tutorial.onSeated(false, true), true, "démarre à la première table")
+	expect((assert(h.model, "modèle")).index, 1, "première carte")
+	h.clock.advance(TutorialClient.STEP_SECONDS * 2 + 0.1)
+	expect((assert(h.model, "modèle")).index, 3, "avance toute seule")
+	h.clock.advance(TutorialClient.STEP_SECONDS * 3)
+	expect((assert(h.model, "modèle")).visible, false, "fermé à la fin")
+	expect(h.seenCount, 1, "marqué comme vu")
+end)
+
+test("tutoriel : pas relancé si déjà vu ou données pas encore chargées", function()
+	local h = newTutorial()
+	expect(h.tutorial.onSeated(true, true), false, "déjà vu")
+	expect(h.tutorial.onSeated(false, false), false, "données pas chargées")
+	expect(h.tutorial.getModel().visible, false, "fermé")
+end)
+
+test("tutoriel : Suivant, Passer, et revu à la demande", function()
+	local h = newTutorial()
+	h.tutorial.start()
+	h.tutorial.next()
+	expect((assert(h.model, "modèle")).index, 2, "Suivant")
+	h.clock.advance(TutorialClient.STEP_SECONDS - 0.5)
+	expect((assert(h.model, "modèle")).index, 2, "le délai repart après Suivant")
+	h.tutorial.skip()
+	expect((assert(h.model, "modèle")).visible, false, "Passer ferme")
+	expect(h.seenCount, 1, "vu")
+	h.clock.advance(60)
+	expect((assert(h.model, "modèle")).visible, false, "ne se rouvre pas tout seul")
+	h.tutorial.start()
+	for _ = 1, #TutorialClient.STEPS - 1 do
+		h.tutorial.next()
+	end
+	expect((assert(h.model, "modèle")).isLast, true, "dernière carte")
+	h.tutorial.next()
+	expect((assert(h.model, "modèle")).visible, false, "terminé")
+end)
+
+test("tutoriel : textes courts et sans règle oubliée", function()
+	local all = ""
+	for _, step in TutorialClient.STEPS do
+		assert(#step.text <= 160, `carte trop longue : {step.title}`)
+		all ..= string.lower(step.text)
+	end
+	for _, word in { "boudé", "cochon", "capot", "plus petit total", "3 manches" } do
+		assert(string.find(all, word, 1, true) ~= nil, `le tutoriel ne parle pas de « {word} »`)
 	end
 end)
 

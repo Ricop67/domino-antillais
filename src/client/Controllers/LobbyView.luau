@@ -21,6 +21,7 @@ export type Actions = {
 	onCreatePrivate: () -> (),
 	onJoinPrivate: (typed: string) -> (),
 	onStart: () -> (),
+	onHowToPlay: () -> (),
 }
 
 export type LobbyView = {
@@ -129,6 +130,18 @@ function LobbyView.new(playerGui: PlayerGui, actions: Actions): LobbyView
 	local playButton =
 		newButton(card, "Jouer", PLAY_COLOR, UDim2.fromScale(0.5, 0.25), UDim2.fromScale(0.7, 0.15), PLAY_TEXT)
 	playButton.Activated:Connect(actions.onPlay)
+
+	local howToButton = Instance.new("TextButton")
+	howToButton.Name = "HowToPlay"
+	howToButton.Position = UDim2.fromScale(0.02, 0.03)
+	howToButton.Size = UDim2.fromScale(0.18, 0.08)
+	howToButton.BackgroundColor3 = BUTTON_COLOR
+	howToButton.BorderSizePixel = 0
+	howToButton.Text = "Comment jouer ?"
+	styleText(howToButton, MUTED_TEXT)
+	addCorner(howToButton, 0.3)
+	howToButton.Parent = menu
+	howToButton.Activated:Connect(actions.onHowToPlay)
 
 	-- pièces et victoires (données sauvegardées)
 	local profileLabel = newLabel(card, "", UDim2.fromScale(0.5, 0.415), UDim2.fromScale(0.9, 0.06), GOLD)

@@ -12,6 +12,7 @@ export type SettingsValues = {
 	effectsEnabled: boolean,
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
+	tutorialSeen: boolean,
 }
 
 export type Stats = {
@@ -36,6 +37,7 @@ export type SettingsApi = {
 	setEffectsEnabled: (enabled: boolean) -> (),
 	setShakeLevel: (level: ShakeLevel) -> (),
 	setSoundEnabled: (enabled: boolean) -> (),
+	setTutorialSeen: (seen: boolean) -> (),
 	onChanged: (callback: (values: SettingsValues) -> ()) -> () -> (),
 }
 
@@ -50,6 +52,7 @@ export type Deps = {
 export type PlayerDataClient = {
 	onPlayerData: (data: PublicData) -> (),
 	getSummary: () -> string,
+	isLoaded: () -> boolean,
 }
 
 local PlayerDataClient = {}
@@ -111,6 +114,7 @@ function PlayerDataClient.new(deps: Deps): PlayerDataClient
 			settings.setEffectsEnabled(saved.effectsEnabled)
 			settings.setShakeLevel(saved.shakeLevel)
 			settings.setSoundEnabled(saved.soundEnabled)
+			settings.setTutorialSeen(saved.tutorialSeen == true)
 			applying = false
 		end
 		local gained = newData.gained
@@ -118,6 +122,10 @@ function PlayerDataClient.new(deps: Deps): PlayerDataClient
 			deps.onGain(gained)
 		end
 		deps.onSummary(PlayerDataClient.summaryOf(newData))
+	end
+
+	function client.isLoaded(): boolean
+		return data ~= nil
 	end
 
 	function client.getSummary(): string

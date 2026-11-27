@@ -41,6 +41,7 @@ src/
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
                   LobbyClient.luau (salon, testable sous Lune) + LobbyView.luau (menu, code privé),
                   PlayerDataClient.luau (réglages sauvegardés, résumé pièces/victoires ; testable sous Lune),
+                  TutorialClient.luau (tutoriel 30 s, testable) + TutorialView.luau,
                   ChainLayout.luau, TableLayout3D.luau, DeviceProfile.luau, ClientSettings.luau,
                   EffectsConfig.luau (purs, testés sous Lune),
                   TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,

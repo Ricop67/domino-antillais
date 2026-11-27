@@ -325,6 +325,107 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 	banner.Visible = false
 	local bannerText = newLabel(banner, "Text", UDim2.fromScale(0.05, 0.1), UDim2.fromScale(0.9, 0.8))
 
+	-- Fin de partie : gagnant, capot, manches de chacun, cochons, Rejouer / Menu.
+	local endPanel = newPanel(
+		content,
+		"MatchEnd",
+		UDim2.fromScale(0.5, 0.42),
+		UDim2.fromScale(0.52, 0.62),
+		Vector2.new(0.5, 0.5),
+		0.04
+	)
+	endPanel.ZIndex = 6
+	endPanel.Visible = false
+	local endStroke = Instance.new("UIStroke")
+	endStroke.Color = TURN_COLOR
+	endStroke.Thickness = 2
+	endStroke.Parent = endPanel
+	local endTitle =
+		newLabel(endPanel, "Title", UDim2.fromScale(0.5, 0.04), UDim2.fromScale(0.9, 0.13), Vector2.new(0.5, 0))
+	local capotLabel =
+		newLabel(endPanel, "Capot", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.6, 0.12), Vector2.new(0.5, 0))
+	capotLabel.Text = "CAPOT !"
+	capotLabel.TextColor3 = TURN_COLOR
+	type EndRow = { frame: Frame, name: TextLabel, score: TextLabel, tag: TextLabel }
+	local endRows: { EndRow } = {}
+	for index = 1, 4 do
+		local row = Instance.new("Frame")
+		row.Name = `Row{index}`
+		row.Position = UDim2.fromScale(0.06, 0.3 + (index - 1) * 0.11)
+		row.Size = UDim2.fromScale(0.88, 0.1)
+		row.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		row.BackgroundTransparency = 0.92
+		row.BorderSizePixel = 0
+		addCorner(row, 0.25)
+		row.Parent = endPanel
+		local name = newLabel(row, "Name", UDim2.fromScale(0.03, 0.1), UDim2.fromScale(0.42, 0.8))
+		name.TextXAlignment = Enum.TextXAlignment.Left
+		local score = newLabel(row, "Score", UDim2.fromScale(0.45, 0.1), UDim2.fromScale(0.25, 0.8))
+		local tag = newLabel(row, "Tag", UDim2.fromScale(0.72, 0.1), UDim2.fromScale(0.25, 0.8))
+		table.insert(endRows, { frame = row, name = name, score = score, tag = tag })
+	end
+	local endFooter =
+		newLabel(endPanel, "Footer", UDim2.fromScale(0.5, 0.75), UDim2.fromScale(0.9, 0.07), Vector2.new(0.5, 0))
+	endFooter.TextColor3 = MUTED_TEXT
+	local replayButton = newButton(
+		endPanel,
+		"Replay",
+		"Rejouer",
+		TURN_COLOR,
+		UDim2.fromScale(0.27, 0.85),
+		UDim2.fromScale(0.38, 0.11),
+		Vector2.new(0.5, 0)
+	)
+	replayButton.TextColor3 = Color3.fromRGB(40, 24, 8)
+	local menuButton = newButton(
+		endPanel,
+		"Menu",
+		"Menu",
+		BUTTON_COLOR,
+		UDim2.fromScale(0.73, 0.85),
+		UDim2.fromScale(0.38, 0.11),
+		Vector2.new(0.5, 0)
+	)
+	local endDismissed = false
+	-- Rejouer : on reste à la table, la partie suivante démarre toute seule
+	replayButton.Activated:Connect(function()
+		endDismissed = true
+		endPanel.Visible = false
+	end)
+	menuButton.Activated:Connect(function()
+		endDismissed = true
+		endPanel.Visible = false
+		actions.onLeave()
+	end)
+
+	local function renderMatchEnd(summary: GameClient.MatchSummary?): boolean
+		if summary == nil then
+			endDismissed = false
+			endPanel.Visible = false
+			return false
+		end
+		endPanel.Visible = not endDismissed
+		endTitle.Text = summary.title
+		endTitle.TextColor3 = if summary.iWon then TURN_COLOR else TEXT_COLOR
+		capotLabel.Visible = summary.capot
+		for index, row in endRows do
+			local data = summary.rows[index]
+			row.frame.Visible = data ~= nil
+			if data then
+				row.name.Text = data.name
+				row.name.TextColor3 = if data.isMe then TURN_COLOR else TEXT_COLOR
+				row.score.Text = roundsText(data.score)
+				row.tag.Text = if data.isWinner then "Gagnant" elseif data.isCochon then "Cochon" else ""
+				row.tag.TextColor3 = if data.isWinner then TURN_COLOR else Color3.fromRGB(255, 150, 170)
+			end
+		end
+		endFooter.Text = if summary.iWon
+			then "Bravo, la table est à toi !"
+			elseif summary.iAmCochon then "Cochon ! Prends ta revanche."
+			else "La prochaine sera la bonne."
+		return endPanel.Visible
+	end
+
 	-- message temporaire (ex. passage automatique en 2D)
 	local toast =
 		newPanel(content, "Toast", UDim2.fromScale(0.5, 0.62), UDim2.fromScale(0.5, 0.07), Vector2.new(0.5, 1), 0.1)
@@ -514,7 +615,8 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			rightChoice.Text = `Bout {sideChoice.rightEnd}`
 		end
 
-		banner.Visible = model.banner ~= nil
+		local endShown = renderMatchEnd(model.matchSummary)
+		banner.Visible = model.banner ~= nil and not endShown
 		bannerText.Text = model.banner or ""
 		status.Text = actions.getStatusText()
 	end
