@@ -42,6 +42,7 @@ export type RoundResult = {
 export type MatchResult = {
 	winner: number,
 	cochons: { number },
+	capot: boolean,
 }
 
 export type TablePhase = "Waiting" | "Dealing" | "Playing" | "RoundEnd" | "MatchEnd" | "Closed"
@@ -257,6 +258,9 @@ local function bannerOf(view: ClientView): string?
 		local text = if result.winner == mySeat
 			then "Tu gagnes la partie !"
 			else `{nameOf(view, result.winner)} gagne la partie !`
+		if result.capot then
+			text ..= " Capot !"
+		end
 		if #result.cochons == 1 then
 			text ..= `\nCochon : {cochonNames(view, result)}`
 		elseif #result.cochons > 1 then

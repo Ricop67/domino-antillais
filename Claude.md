@@ -79,15 +79,17 @@ tests/
   (ex. 5 par seconde). Toute requête invalide est ignorée, sans erreur.
 - Mélange et distribution uniquement côté serveur.
 
-## Règles du jeu (valeurs par défaut — À CONFIRMER, tout dans RulesConfig)
-Préréglage « Martinique » par défaut (TODO : confirmer par le propriétaire) :
+## Règles du jeu (tout dans RulesConfig)
+Préréglage « Martinique » par défaut (confirmé par le propriétaire) :
 - Double-six, 28 dominos. 3 joueurs, 7 dominos chacun, les 7 restants ne sont pas utilisés (pas de pioche).
-- Premier coup : TODO (plus haut double ou gagnant de la manche précédente).
+- Premier coup : 1re manche, le plus haut double ouvre (et doit être posé) ; ensuite le gagnant de la manche
+  précédente ouvre avec le domino de son choix (après une manche nulle : de nouveau le plus haut double).
 - Boudé : un joueur qui ne peut pas jouer passe son tour sans piocher (effet sonore : toc toc sur la table).
-- Blocage (tout le monde boudé) : TODO (la main au plus petit total gagne, ou manche nulle).
+- Blocage (tout le monde boudé) : la main au plus petit total gagne ; égalité au plus petit total = manche nulle.
 - Partie : le premier à 3 manches gagne. Les joueurs à 0 manche deviennent ses « cochons ».
-- Capot : TODO (activé ou non, définition et bonus).
-- Mode 4 joueurs en équipes : TODO (paramètres à prévoir dans RulesConfig, pas forcément en MVP).
+- Capot : activé. Gagner la partie sans qu'aucun autre joueur n'ait gagné de manche (3-0). Pas de bonus :
+  annoncé en fin de partie et compté dans les stats.
+- Mode 4 joueurs en équipes : hors MVP (teamsEnabled = false).
 Ne JAMAIS coder une règle en dur : tout passe par RulesConfig, avec un préréglage par île.
 
 ## Bots

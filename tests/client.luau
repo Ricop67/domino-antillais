@@ -461,10 +461,10 @@ test("fin de manche, manche nulle, fin de partie : bandeaux et accroches", funct
 		roundNumber = 3,
 		scores = { 0, 3, 0 },
 		roundResult = { reason = "blocked", winner = 2, pipTotals = { 9, 1, 4 } },
-		matchResult = { winner = 2, cochons = { 1, 3 } },
+		matchResult = { winner = 2, cochons = { 1, 3 }, capot = true },
 	}))
 	local model = assert(h.model, "modèle")
-	expect(model.banner, "Bèl gagne la partie !\nCochons : toi, Chabin", "bandeau partie")
+	expect(model.banner, "Bèl gagne la partie ! Capot !\nCochons : toi, Chabin", "bandeau partie")
 	expect(hasHook(h, "matchEnd:2:false:true"), 1, "accroche partie (je suis cochon)")
 	expect(hasHook(h, "roundEnd:2:false"), 2, "dernière manche signalée aussi")
 	expect(model.opponents[1].score, 3, "score affiché")

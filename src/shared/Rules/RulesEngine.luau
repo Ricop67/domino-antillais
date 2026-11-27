@@ -63,6 +63,7 @@ export type RoundResult = {
 export type MatchResult = {
 	winner: number,
 	cochons: { number },
+	capot: boolean, -- aucun autre joueur n'a gagné de manche (si capotEnabled)
 }
 
 export type Phase = "Playing" | "RoundEnd" | "MatchEnd"
@@ -95,7 +96,6 @@ local function validate(config: Config, deck: { Tile })
 	assert(config.playerCount >= 2, "Il faut au moins 2 joueurs")
 	assert(config.playerCount * config.handSize <= #deck, "Pas assez de dominos pour distribuer")
 	assert(config.winsToMatch >= 1, "winsToMatch doit être positif")
-	assert(not config.capotEnabled, "Capot non implémenté")
 	assert(not config.teamsEnabled, "Mode équipes non implémenté")
 end
 
@@ -336,12 +336,17 @@ local function endRound(state: TableState, reason: "domino" | "blocked", winner:
 
 	if scores[winner] >= state.config.winsToMatch then
 		local cochons: { number } = {}
+		local othersScored = false
 		for player, score in scores do
-			if player ~= winner and score <= state.config.cochonMaxScore then
-				table.insert(cochons, player)
+			if player ~= winner then
+				if score <= state.config.cochonMaxScore then
+					table.insert(cochons, player)
+				end
+				othersScored = othersScored or score > 0
 			end
 		end
-		state.matchResult = { winner = winner, cochons = cochons }
+		local capot = state.config.capotEnabled and not othersScored
+		state.matchResult = { winner = winner, cochons = cochons, capot = capot }
 		state.phase = "MatchEnd"
 	end
 end

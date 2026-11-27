@@ -40,27 +40,24 @@ local PRESETS: { [string]: () -> Config } = {
 			playerCount = 3,
 			handSize = 7, -- les 7 dominos restants ne servent pas (pas de pioche)
 
-			-- TODO (propriétaire) : plus haut double ou gagnant précédent au premier coup
+			-- Confirmé : 1re manche ouverte par le plus haut double (à poser), sinon le domino le plus lourd ;
+			-- ensuite le gagnant de la manche précédente ouvre avec le domino de son choix.
 			openingRule = "highestDouble",
-			-- TODO (propriétaire) : cas où les 7 doubles ne sont pas distribués / aucun double
 			noDoubleFallback = "heaviestTile",
-			-- TODO (propriétaire) : obligation de poser le double d'ouverture
 			mustPlayOpeningTile = true,
-			-- TODO (propriétaire) : le gagnant de la manche relance-t-il ?
 			nextRoundStarter = "previousWinner",
-			-- TODO (propriétaire) : qui commence après une manche nulle
 			voidRoundStarter = "openingRule",
-			-- TODO (propriétaire) : plus petit total gagne, ou manche nulle
+			-- Confirmé : blocage, la main au plus petit total gagne ; égalité, manche nulle.
 			blockRule = "lowestPipsWins",
-			-- TODO (propriétaire) : départage en cas d'égalité
 			blockTieRule = "void",
 
 			winsToMatch = 3,
 			cochonMaxScore = 0,
 
-			-- TODO (propriétaire) : capot (définition et bonus), non implémenté
-			capotEnabled = false,
-			-- TODO (propriétaire) : mode 4 joueurs en équipes, non implémenté
+			-- Confirmé : capot = gagner la partie sans qu'aucun autre joueur n'ait gagné une manche (3-0).
+			-- Pas de bonus : annoncé en fin de partie et compté dans les stats.
+			capotEnabled = true,
+			-- Hors MVP : mode 4 joueurs en équipes, non implémenté
 			teamsEnabled = false,
 		}
 	end,

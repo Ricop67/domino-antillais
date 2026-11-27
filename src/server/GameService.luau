@@ -43,6 +43,7 @@ export type RoundResult = {
 export type MatchResult = {
 	winner: number,
 	cochons: { number },
+	capot: boolean,
 }
 
 export type Config = {

@@ -298,10 +298,24 @@ end)
 
 print("Configuration et parties complètes")
 
+test("capot : gagner 3-0 sans que personne d'autre n'ait gagné de manche", function()
+	local capot = assert(winWithScores({ 2, 0, 0 }).matchResult, "résultat absent")
+	expect(capot.capot, true, "3-0-0")
+	local notCapot = assert(winWithScores({ 2, 1, 0 }).matchResult, "résultat absent")
+	expect(notCapot.capot, false, "un adversaire a gagné une manche")
+	expect(#notCapot.cochons, 1, "mais il reste un cochon")
+end)
+
+test("capot désactivé dans la config : jamais annoncé", function()
+	local config = RulesConfig.get()
+	config.capotEnabled = false
+	local state = makeState({ { tile(2, 6) }, { tile(0, 0) }, { tile(1, 1) } }, tile(2, 5), config)
+	state.scores = { 2, 0, 0 }
+	state = RulesEngine.applyMove(state, play(tile(2, 6), "left"))
+	expect((assert(state.matchResult, "résultat absent")).capot, false, "pas de capot")
+end)
+
 test("les options non implémentées sont refusées", function()
-	local capot = RulesConfig.get()
-	capot.capotEnabled = true
-	expect(pcall(newMatch, 1, capot), false, "capot")
 	local teams = RulesConfig.get()
 	teams.teamsEnabled = true
 	expect(pcall(newMatch, 1, teams), false, "équipes")
