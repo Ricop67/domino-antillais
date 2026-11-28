@@ -32,6 +32,8 @@ local ChainLayout = {}
 
 ChainLayout.MIN_UNIT = 6
 local GAP_RATIO = 0.08
+-- espace de plus devant un double posé juste après un virage (sinon il est collé au domino du coin)
+local DOUBLE_AFTER_TURN_RATIO = 0.35
 local MARGIN_RATIO = 0.25
 local MAX_UNIT_HEIGHT_RATIO = 0.2
 local MAX_UNIT_WIDTH_RATIO = 1 / 9
@@ -74,6 +76,7 @@ local function place(chain: { PlacedTile }, anchor: number, unit: number, areaWi
 		local edge = centerX + dirX * openingLength / 2 -- bord extérieur du dernier domino
 		local lastHalfHeight = if openingDouble then unit else unit / 2
 		local index = anchor + step
+		local afterTurn = false
 
 		while index >= 1 and index <= #chain do
 			local placed = chain[index]
@@ -82,7 +85,8 @@ local function place(chain: { PlacedTile }, anchor: number, unit: number, areaWi
 			local outer = if step == 1 then placed.right else placed.left
 			local double = placed.left == placed.right
 			local length = if double then unit else 2 * unit
-			local nextEdge = edge + dirX * (gap + length)
+			local spacing = if double and afterTurn then gap + unit * DOUBLE_AFTER_TURN_RATIO else gap
+			local nextEdge = edge + dirX * (spacing + length)
 
 			if math.abs(nextEdge - centerX) > maxHalf then
 				-- virage : domino vertical contre le bout, puis demi-tour sur la rangée suivante
@@ -103,8 +107,9 @@ local function place(chain: { PlacedTile }, anchor: number, unit: number, areaWi
 				dirX = -dirX
 				edge = if dirX == -1 then x0 else x0 + unit
 				lastHalfHeight = unit / 2
+				afterTurn = true
 			else
-				local centerOffset = gap + length / 2
+				local centerOffset = spacing + length / 2
 				add({
 					index = index,
 					tileId = placed.tileId,
@@ -118,6 +123,7 @@ local function place(chain: { PlacedTile }, anchor: number, unit: number, areaWi
 				})
 				edge = nextEdge
 				lastHalfHeight = if double then unit else unit / 2
+				afterTurn = false
 			end
 			index += step
 		end

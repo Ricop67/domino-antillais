@@ -3,10 +3,15 @@
 -- par-dessus une table 2D (Board2D) ou 3D (Board3D), selon le réglage d'affichage.
 -- N'affiche que le DisplayModel calculé par GameClient ; aucune règle ici.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
 local Board2D = require(script.Parent.Board2D)
 local Board3D = require(script.Parent.Board3D)
 local ClientSettings = require(script.Parent.ClientSettings)
+local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
 local DominoTile = require(script.Parent.DominoTile)
+local Finisher = require(script.Parent.Finisher)
 local GameClient = require(script.Parent.GameClient)
 local HandUI = require(script.Parent.HandUI)
 
@@ -39,11 +44,13 @@ export type Actions = {
 	onPass: () -> (),
 	getStatusText: () -> string,
 	onLeave: () -> (), -- quitter la table (retour au menu)
+	getOwnedCloths: () -> { [string]: boolean }, -- nappes possédées (bouton « Nappe »)
 }
 
 export type Options = {
 	settings: ClientSettings.Settings,
 	onTileLanded: (isMine: boolean, power: number) -> (),
+	onTableBreak: (isMine: boolean) -> (), -- coup final réussi : la table casse
 }
 
 export type TableView = {
@@ -279,7 +286,81 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 	handFrame.Size = UDim2.fromScale(0.97, 0.9)
 	handFrame.BackgroundTransparency = 1
 	handFrame.Parent = handStrip
-	local hand = HandUI.new(handFrame, actions.onTileTap)
+	-- Coup final : jauge au-dessus de ma main ; toucher son dernier domino arrête le curseur.
+	local gauge = newPanel(
+		content,
+		"FinisherGauge",
+		UDim2.fromScale(0.45, 0.675),
+		UDim2.fromScale(0.5, 0.11),
+		Vector2.new(0.5, 1),
+		0.15
+	)
+	gauge.ZIndex = 3
+	gauge.Visible = false
+	local gaugeStroke = Instance.new("UIStroke")
+	gaugeStroke.Color = TURN_COLOR
+	gaugeStroke.Thickness = 2
+	gaugeStroke.Parent = gauge
+	local gaugeTitle = newLabel(gauge, "Title", UDim2.fromScale(0.03, 0.04), UDim2.fromScale(0.94, 0.42))
+	gaugeTitle.Text = "COUP FINAL ! Touche ton domino dans l'or"
+	gaugeTitle.TextColor3 = TURN_COLOR
+	local track = Instance.new("Frame")
+	track.Name = "Track"
+	track.Position = UDim2.fromScale(0.04, 0.55)
+	track.Size = UDim2.fromScale(0.92, 0.32)
+	track.BackgroundColor3 = Color3.fromRGB(40, 30, 24)
+	track.BorderSizePixel = 0
+	addCorner(track, 0.5)
+	track.Parent = gauge
+	local goldZone = Instance.new("Frame")
+	goldZone.Name = "Gold"
+	goldZone.Position = UDim2.fromScale(Finisher.ZONE_MIN, 0)
+	goldZone.Size = UDim2.fromScale(Finisher.ZONE_MAX - Finisher.ZONE_MIN, 1)
+	goldZone.BackgroundColor3 = Color3.fromRGB(240, 184, 30)
+	goldZone.BorderSizePixel = 0
+	goldZone.Parent = track
+	local cursor = Instance.new("Frame")
+	cursor.Name = "Cursor"
+	cursor.AnchorPoint = Vector2.new(0.5, 0.5)
+	cursor.Position = UDim2.fromScale(0, 0.5)
+	cursor.Size = UDim2.fromScale(0.025, 1.6)
+	cursor.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	cursor.BorderSizePixel = 0
+	addCorner(cursor, 0.4)
+	cursor.Parent = track
+	local gaugeStart: number? = nil
+	local gaugeConnection: RBXScriptConnection? = nil
+
+	local function setGauge(active: boolean)
+		if active == (gaugeStart ~= nil) then
+			return
+		end
+		gauge.Visible = active
+		local connection = gaugeConnection
+		if connection then
+			connection:Disconnect()
+			gaugeConnection = nil
+		end
+		if active then
+			local started = os.clock()
+			gaugeStart = started
+			gaugeConnection = RunService.RenderStepped:Connect(function()
+				cursor.Position = UDim2.fromScale(Finisher.value(os.clock() - started), 0.5)
+			end)
+		else
+			gaugeStart = nil
+		end
+	end
+
+	local hand = HandUI.new(handFrame, function(tileId: number, power: number)
+		local started = gaugeStart
+		if started then
+			-- la force vient de la jauge (seule une jauge réussie casse la table)
+			power = Finisher.powerFor(Finisher.value(os.clock() - started))
+			setGauge(false)
+		end
+		actions.onTileTap(tileId, power)
+	end)
 
 	local mePanel =
 		newPanel(content, "MePanel", UDim2.fromScale(0.985, 0.795), UDim2.fromScale(0.15, 0.07), Vector2.new(1, 1))
@@ -398,9 +479,14 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		actions.onLeave()
 	end)
 
-	local function renderMatchEnd(summary: GameClient.MatchSummary?): boolean
+	-- hold : la table est en train de casser, l'écran de fin attend la fin de l'animation
+	local function renderMatchEnd(summary: GameClient.MatchSummary?, hold: boolean): boolean
 		if summary == nil then
 			endDismissed = false
+			endPanel.Visible = false
+			return false
+		end
+		if hold then
 			endPanel.Visible = false
 			return false
 		end
@@ -464,15 +550,16 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			"",
 			BUTTON_COLOR,
 			UDim2.fromScale(0.5, y),
-			UDim2.fromScale(0.86, 0.11),
+			UDim2.fromScale(0.86, 0.095),
 			Vector2.new(0.5, 0)
 		)
 	end
 	local viewToggle = settingRow("View", 0.13)
-	local effectsToggle = settingRow("Effects", 0.26)
-	local shakeToggle = settingRow("Shake", 0.39)
-	local soundToggle = settingRow("Sound", 0.52)
-	local leaveButton = settingRow("Leave", 0.67)
+	local clothToggle = settingRow("Cloth", 0.24)
+	local effectsToggle = settingRow("Effects", 0.35)
+	local shakeToggle = settingRow("Shake", 0.46)
+	local soundToggle = settingRow("Sound", 0.57)
+	local leaveButton = settingRow("Leave", 0.70)
 	leaveButton.Text = "Quitter la table"
 	leaveButton.BackgroundColor3 = PASS_COLOR
 	local closeButton = newButton(
@@ -487,6 +574,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 
 	local function refreshSettings(values: ClientSettings.Values)
 		viewToggle.Text = `Affichage : {if values.viewMode == "3d" then "3D" else "2D"}`
+		clothToggle.Text = `Nappe : {ClothCatalog.get(values.cloth).name}`
 		effectsToggle.Text = `Animations : {if values.effectsEnabled then "oui" else "non"}`
 		shakeToggle.Text = `Secousse : {SHAKE_LABELS[values.shakeLevel]}`
 		-- la secousse fait partie des animations
@@ -502,6 +590,9 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 	end)
 	viewToggle.Activated:Connect(function()
 		settings.setViewMode(if settings.get().viewMode == "3d" then "2d" else "3d", true)
+	end)
+	clothToggle.Activated:Connect(function()
+		settings.setCloth(ClothCatalog.nextId(ClothCatalog.get(settings.get().cloth).id, actions.getOwnedCloths()))
 	end)
 	effectsToggle.Activated:Connect(function()
 		settings.setEffectsEnabled(not settings.get().effectsEnabled)
@@ -565,7 +656,10 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 
 	-- Rendu complet --------------------------------------------------------
 
-	local function render(model: GameClient.DisplayModel)
+	local breakStarted = false
+	local breakHoldUntil = 0
+	local render: (model: GameClient.DisplayModel) -> ()
+	function render(model: GameClient.DisplayModel)
 		lastModel = model
 
 		-- départ de l'animation, lu avant que la main ne retire le domino
@@ -584,6 +678,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 				seatPosition = seatPosition,
 				isMine = isMine,
 				power = model.lastPlacedPower or 0.5,
+				jewel = model.lastPlacedJewel,
 			}
 		end
 
@@ -616,7 +711,30 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			rightChoice.Text = `Bout {sideChoice.rightEnd}`
 		end
 
-		local endShown = renderMatchEnd(model.matchSummary)
+		-- casse de table : une seule fois par partie, l'écran de fin attend la fin de l'animation
+		setGauge(model.finisher)
+		if model.tableBreak and not breakStarted then
+			breakStarted = true
+			breakHoldUntil = os.clock() + Finisher.BREAK_SECONDS
+			local isMine = model.breakSeat == model.mySeat
+			task.delay(Finisher.BREAK_DELAY, function()
+				options.onTableBreak(isMine)
+			end)
+			task.delay(Finisher.BREAK_SECONDS, function()
+				local latest = lastModel
+				if latest then
+					render(latest)
+				end
+			end)
+		elseif not model.tableBreak then
+			breakStarted = false
+			breakHoldUntil = 0
+		end
+		local breaking = os.clock() < breakHoldUntil
+		-- cinématique 3D du coup final : l'interface s'efface le temps de la scène
+		local values = settings.get()
+		content.Visible = not (breaking and values.viewMode == "3d" and values.effectsEnabled)
+		local endShown = renderMatchEnd(model.matchSummary, breaking)
 		banner.Visible = model.banner ~= nil and not endShown
 		bannerText.Text = model.banner or ""
 		status.Text = actions.getStatusText()

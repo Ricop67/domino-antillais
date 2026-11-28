@@ -4,12 +4,16 @@
 -- Sans accès aux DataStores (Studio non configuré), ProfileStore utilise tout seul un stockage simulé.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
+local JewelCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("JewelCatalog"))
 local PlayerStats = require(script.Parent.Parent.PlayerStats)
 local ProfileStore = require(script.Parent.Parent.Packages.ProfileStore)
 
 local STORE_NAME = "PlayerData_v1"
 local SETTINGS_MIN_INTERVAL = 0.5 -- secondes entre deux sauvegardes de réglages d'un même joueur
+local SHOP_MIN_INTERVAL = 0.5 -- secondes entre deux achats d'un même joueur
 
 export type OnData = (player: Player, data: PlayerStats.PublicData) -> ()
 
@@ -18,6 +22,7 @@ local DataService = {}
 local store = ProfileStore.New(STORE_NAME, PlayerStats.template())
 local profiles: { [Player]: any } = {}
 local lastSettingsSave: { [Player]: number } = {}
+local lastShopRequest: { [Player]: number } = {}
 local onData: OnData = function(_player: Player, _data: PlayerStats.PublicData) end
 
 local function profileKey(userId: number): string
@@ -43,6 +48,7 @@ local function loadProfile(player: Player)
 	profile.OnSessionEnd:Connect(function()
 		profiles[player] = nil
 		lastSettingsSave[player] = nil
+		lastShopRequest[player] = nil
 		if player.Parent == Players then
 			player:Kick("Ta partie a été ouverte sur un autre serveur. Reconnecte-toi.")
 		end
@@ -106,13 +112,78 @@ function DataService.saveSettings(player: Player, payload: any): boolean
 	if last and now - last < SETTINGS_MIN_INTERVAL then
 		return false
 	end
-	local settings = PlayerStats.validateSettings(payload)
+	local settings = PlayerStats.validateSettings(payload, data.ownedCloths, JewelCatalog.unlockedSet(data.stats))
 	if settings == nil then
 		return false
 	end
 	lastSettingsSave[player] = now
 	data.settings = settings
 	return true
+end
+
+-- Achat en pièces : { clothId: string }. Requête invalide ou trop rapprochée ignorée sans erreur.
+function DataService.buyCloth(player: Player, payload: any): PlayerStats.BuyResult?
+	local data = activeData(player)
+	if data == nil or typeof(payload) ~= "table" then
+		return nil
+	end
+	local clothId = rawget(payload, "clothId")
+	if typeof(clothId) ~= "string" then
+		return nil
+	end
+	local now = os.clock()
+	local last = lastShopRequest[player]
+	if last and now - last < SHOP_MIN_INTERVAL then
+		return nil
+	end
+	lastShopRequest[player] = now
+	local result = PlayerStats.buyWithCoins(data, ClothCatalog.BY_ID[clothId])
+	if result == "ok" then
+		onData(player, PlayerStats.publicView(data))
+	end
+	return result
+end
+
+-- Nappe achetée en Robux (Game Pass vérifié par ShopService). Renvoie true si le profil est chargé.
+function DataService.grantCloth(player: Player, clothId: string): boolean
+	local data = activeData(player)
+	if data == nil or not ClothCatalog.isValid(clothId) then
+		return false
+	end
+	if PlayerStats.grantCloth(data, clothId) then
+		onData(player, PlayerStats.publicView(data))
+	end
+	return true
+end
+
+-- STUDIO UNIQUEMENT (branché par Main.server si RunService:IsStudio()) : tous les bijoux et des pièces.
+DataService.STUDIO_COINS = 1000
+function DataService.debugBoost(player: Player): boolean
+	local data = activeData(player)
+	if data == nil then
+		return false
+	end
+	local goals: { [string]: number } = {}
+	for _, jewel in JewelCatalog.LIST do
+		goals[jewel.stat] = math.max(goals[jewel.stat] or 0, jewel.goal)
+	end
+	PlayerStats.studioBoost(data, goals, DataService.STUDIO_COINS)
+	onData(player, PlayerStats.publicView(data))
+	return true
+end
+
+-- Bijou porté par un joueur (vu par toute la table) ; nil si aucun ou s'il n'est plus valide.
+function DataService.getJewel(userId: number): string?
+	local player = Players:GetPlayerByUserId(userId)
+	local data = if player then activeData(player) else nil
+	if data == nil then
+		return nil
+	end
+	local entry = JewelCatalog.get(data.settings.jewel)
+	if entry == nil or not JewelCatalog.isUnlocked(entry, data.stats) then
+		return nil
+	end
+	return entry.id
 end
 
 return DataService

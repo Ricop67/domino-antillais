@@ -3,21 +3,29 @@
 
 local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local MarketplaceService = game:GetService("MarketplaceService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
 
+local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
+local JewelCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("JewelCatalog"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local Controllers = script.Parent.Controllers
 local ClientSettings = require(Controllers.ClientSettings)
 local DeviceProfile = require(Controllers.DeviceProfile)
 local Effects = require(Controllers.Effects)
 local GameClient = require(Controllers.GameClient)
+local JewelClient = require(Controllers.JewelClient)
+local JewelView = require(Controllers.JewelView)
 local LobbyClient = require(Controllers.LobbyClient)
 local LobbyView = require(Controllers.LobbyView)
 local PlayerDataClient = require(Controllers.PlayerDataClient)
 local QuickChat = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("QuickChat"))
 local QuickChatWheel = require(Controllers.QuickChatWheel)
+local ShopClient = require(Controllers.ShopClient)
+local ShopView = require(Controllers.ShopView)
 local TableView = require(Controllers.TableView)
 local TutorialClient = require(Controllers.TutorialClient)
 local TutorialView = require(Controllers.TutorialView)
@@ -27,6 +35,8 @@ GuiService.TouchControlsEnabled = false
 StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false)
 local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui") :: PlayerGui
 playerGui.ScreenOrientation = Enum.ScreenOrientation.LandscapeSensor
+
+local JEWEL_TOAST_DELAY = 2.5 -- secondes après « +N pièces »
 
 local function serverNow(): number
 	return workspace:GetServerTimeNow()
@@ -59,6 +69,7 @@ local settings = ClientSettings.new(initial)
 local effects = Effects.new(settings)
 local view: TableView.TableView
 local lobbyView: LobbyView.LobbyView
+local playerData: PlayerDataClient.PlayerDataClient
 
 -- Salon : menu au démarrage, puis la table une fois assis.
 local lobby = LobbyClient.new({
@@ -101,9 +112,13 @@ view = TableView.new(playerGui, {
 	onLeave = function()
 		lobby.leave()
 	end,
+	getOwnedCloths = function(): { [string]: boolean }
+		return if playerData then playerData.getOwnedCloths() else {}
+	end,
 }, {
 	settings = settings,
 	onTileLanded = effects.onTileLanded,
+	onTableBreak = effects.onTableBreak,
 })
 effects.setShakeApplier(view.applyShake)
 
@@ -125,8 +140,68 @@ tutorialView = TutorialView.new(playerGui, {
 	onSkip = tutorial.skip,
 })
 
+-- Boutique : nappes en pièces (gagnées en jouant) ou en Robux (Game Pass) ; le serveur valide tout.
+local shopView: ShopView.ShopView
+local shop = ShopClient.new({
+	catalog = ClothCatalog.LIST,
+	defaultId = ClothCatalog.DEFAULT_ID,
+	getEquipped = function(): string
+		return ClothCatalog.get(settings.get().cloth).id
+	end,
+	equip = function(clothId: string)
+		settings.setCloth(clothId)
+	end,
+	sendBuy = function(clothId: string)
+		Remotes.ShopRequest:FireServer({ clothId = clothId })
+	end,
+	promptRobux = function(gamePassId: number)
+		MarketplaceService:PromptGamePassPurchase(Players.LocalPlayer, gamePassId)
+	end,
+	schedule = schedule,
+	onChanged = function(model: ShopClient.ShopModel)
+		shopView.render(model)
+	end,
+})
+shopView = ShopView.new(playerGui, {
+	onTap = shop.tap,
+	onClose = shop.close,
+})
+shopView.render(shop.getModel())
+settings.onChanged(function()
+	shop.refresh()
+end)
+
+-- Bijoux en or : récompenses d'exploits (stats sauvegardées), portés au poignet de la main 3D.
+local jewelView: JewelView.JewelView
+local jewels = JewelClient.new({
+	catalog = JewelCatalog,
+	getStats = function(): any?
+		return if playerData then playerData.getStats() else nil
+	end,
+	getEquipped = function(): string
+		return settings.get().jewel
+	end,
+	equip = function(jewelId: string)
+		settings.setJewel(jewelId)
+	end,
+	schedule = schedule,
+	onChanged = function(model: JewelClient.JewelModel)
+		jewelView.render(model)
+		if lobbyView then
+			lobbyView.setJewelsNew(model.hasNew)
+		end
+	end,
+})
+jewelView = JewelView.new(playerGui, {
+	onTap = jewels.tap,
+	onClose = jewels.close,
+})
+jewelView.render(jewels.getModel())
+
 lobbyView = LobbyView.new(playerGui, {
 	onHowToPlay = tutorial.start,
+	onShop = shop.open,
+	onJewels = jewels.open,
 	onPlay = function()
 		lobby.play()
 	end,
@@ -143,7 +218,7 @@ lobbyView = LobbyView.new(playerGui, {
 lobbyView.render(lobby.getModel())
 
 -- Données sauvegardées : réglages appliqués au chargement, pièces et victoires dans le menu.
-local playerData = PlayerDataClient.new({
+playerData = PlayerDataClient.new({
 	settings = settings,
 	sendSettings = function(values: PlayerDataClient.SettingsValues)
 		Remotes.SaveSettings:FireServer(values)
@@ -155,7 +230,18 @@ local playerData = PlayerDataClient.new({
 	end,
 })
 lobbyView.setProfileText(playerData.getSummary())
-Remotes.PlayerData.OnClientEvent:Connect(playerData.onPlayerData)
+Remotes.PlayerData.OnClientEvent:Connect(function(data: PlayerDataClient.PublicData)
+	local statsBefore = playerData.getStats()
+	playerData.onPlayerData(data)
+	shop.onPlayerData(data)
+	local unlocked = jewels.onStats(statsBefore, data.stats)
+	if #unlocked > 0 then
+		-- après le toast des pièces gagnées
+		task.delay(JEWEL_TOAST_DELAY, function()
+			view.showToast(`Nouveau bijou en or : {JewelClient.joinNames(unlocked)} ! (menu › Bijoux en or)`)
+		end)
+	end
+end)
 
 -- Tchatche : la roue envoie l'identifiant d'une phrase ; le serveur renvoie la bulle à toute la table.
 QuickChatWheel.new(playerGui, view.hud, function(phraseId: string)
@@ -184,6 +270,38 @@ Remotes.GameState.OnClientEvent:Connect(function(gameView: GameClient.ClientView
 	lobby.onTablePhase(gameView.phase)
 	client.onGameState(gameView)
 end)
+
+-- Raccourcis de test, UNIQUEMENT dans Roblox Studio (le serveur ne les écoute pas ailleurs) :
+-- F2 = tous les bijoux + 1000 pièces ; F3 = coup final (un seul domino, qui fait gagner la partie).
+if RunService:IsStudio() then
+	local STUDIO_MESSAGES = {
+		boost = {
+			ok = "Studio : tous les bijoux débloqués, +1000 pièces",
+			fail = "Studio : données pas encore chargées",
+		},
+		finisher = {
+			ok = "Studio : coup final prêt ! Touche ton domino dans l'or",
+			fail = "Studio : F3 marche en pleine partie, après le premier domino posé",
+		},
+	}
+	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+		if processed then
+			return
+		end
+		if input.KeyCode == Enum.KeyCode.F2 then
+			Remotes.StudioDebug:FireServer({ action = "boost" })
+		elseif input.KeyCode == Enum.KeyCode.F3 then
+			Remotes.StudioDebug:FireServer({ action = "finisher" })
+		end
+	end)
+	Remotes.StudioDebugResult.OnClientEvent:Connect(function(result: any)
+		local messages = if typeof(result) == "table" then STUDIO_MESSAGES[result.action] else nil
+		if messages then
+			view.showToast(if result.ok then messages.ok else messages.fail)
+		end
+	end)
+	view.showToast("Studio : F2 = tout débloquer, F3 = coup final")
+end
 
 -- Détection des appareils lents : en 3D, on mesure quelques secondes ; trop lent -> 2D.
 -- Ne remplace jamais un choix fait dans les réglages.

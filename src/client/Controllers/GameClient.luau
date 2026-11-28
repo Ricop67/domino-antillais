@@ -54,6 +54,8 @@ export type SeatView = {
 	name: string,
 	handCount: number,
 	score: number,
+	jewel: string?, -- bijou en or porté (visuel)
+	userId: number?, -- humain : son avatar Roblox ; nil pour un bot
 }
 
 export type ClientView = {
@@ -72,6 +74,7 @@ export type ClientView = {
 	legalMoves: { Move },
 	lastAction: HistoryEntry?,
 	lastPower: number?, -- force de frappe du dernier domino posé (0 à 1)
+	winsToMatch: number?, -- manches pour gagner la partie
 	roundNumber: number,
 	roundResult: RoundResult?,
 	matchResult: MatchResult?,
@@ -107,6 +110,7 @@ export type OpponentModel = {
 	handCount: number,
 	score: number,
 	isCurrent: boolean,
+	userId: number?, -- avatar à asseoir à sa place (nil : bot)
 }
 
 export type SideChoice = {
@@ -152,10 +156,16 @@ export type DisplayModel = {
 	lastPlacedTileId: number?,
 	lastPlacedSeat: number?,
 	lastPlacedPower: number?,
+	lastPlacedJewel: string?, -- bijou au poignet de la main qui l'a posé
 	sideChoice: SideChoice?,
 	banner: string?,
 	matchSummary: MatchSummary?, -- fin de partie uniquement
 	roundNumber: number,
+	-- coup final : mon dernier domino, et le poser me fait gagner la partie (jauge à l'écran)
+	finisher: boolean,
+	-- la partie s'est finie sur un coup final réussi : la table casse (animation chez tout le monde)
+	tableBreak: boolean,
+	breakSeat: number?, -- qui l'a cassée
 }
 
 export type PlayPayload = {
@@ -197,6 +207,8 @@ GameClient.REQUEST_TIMEOUT_SECONDS = 2
 -- Force de frappe selon la durée d'appui sur le domino : toucher vite = posé doux,
 -- garder le doigt jusqu'à HOLD_FOR_FULL_POWER = gros claquement.
 GameClient.HOLD_FOR_FULL_POWER = 0.8
+GameClient.HOLD_MAX_POWER = 0.9 -- l'appui long ne casse jamais la table (réservé au coup final)
+GameClient.BREAK_POWER = 0.95 -- = Finisher.BREAK_POWER (vérifié par les tests)
 GameClient.TAP_POWER = 0.2
 GameClient.QUICK_TAP_SECONDS = 0.12
 
@@ -206,7 +218,11 @@ function GameClient.powerFromHold(seconds: number): number
 	end
 	local progress = (seconds - GameClient.QUICK_TAP_SECONDS)
 		/ (GameClient.HOLD_FOR_FULL_POWER - GameClient.QUICK_TAP_SECONDS)
-	return math.clamp(GameClient.TAP_POWER + progress * (1 - GameClient.TAP_POWER), GameClient.TAP_POWER, 1)
+	if progress >= 1 then
+		return GameClient.HOLD_MAX_POWER
+	end
+	local span = GameClient.HOLD_MAX_POWER - GameClient.TAP_POWER
+	return math.clamp(GameClient.TAP_POWER + progress * span, GameClient.TAP_POWER, GameClient.HOLD_MAX_POWER)
 end
 
 -- Place des adversaires selon leur écart avec moi (sens du jeu : vers la droite).
@@ -359,10 +375,14 @@ local function emptyModel(): DisplayModel
 		lastPlacedTileId = nil,
 		lastPlacedSeat = nil,
 		lastPlacedPower = nil,
+		lastPlacedJewel = nil,
 		sideChoice = nil,
 		banner = "Connexion…",
 		matchSummary = nil,
 		roundNumber = 0,
+		finisher = false,
+		tableBreak = false,
+		breakSeat = nil,
 	}
 end
 
@@ -431,6 +451,7 @@ function GameClient.new(deps: Deps): GameClient
 				handCount = info.handCount,
 				score = info.score,
 				isCurrent = v.phase == "Playing" and v.currentSeat == seat,
+				userId = info.userId,
 			})
 		end
 
@@ -441,6 +462,18 @@ function GameClient.new(deps: Deps): GameClient
 
 		local last = v.lastAction
 		local me = v.seats[v.yourSeat]
+		local myScore = if me then me.score else 0
+		local target = v.winsToMatch
+		local finisher = myTurn and #hand == 1 and hand[1].playable and target ~= nil and myScore == target - 1
+		local result = v.matchResult
+		local breakSeat = if v.phase == "MatchEnd"
+				and result
+				and last
+				and last.kind == "play"
+				and last.player == result.winner
+				and (v.lastPower or 0) >= GameClient.BREAK_POWER
+			then last.player
+			else nil
 		return {
 			phase = v.phase,
 			mySeat = v.yourSeat,
@@ -459,10 +492,18 @@ function GameClient.new(deps: Deps): GameClient
 			lastPlacedTileId = if last and last.kind == "play" then last.tileId else nil,
 			lastPlacedSeat = if last and last.kind == "play" then last.player else nil,
 			lastPlacedPower = if last and last.kind == "play" then v.lastPower else nil,
+			lastPlacedJewel = if last
+					and last.kind == "play"
+					and v.seats[last.player]
+				then v.seats[last.player].jewel
+				else nil,
 			sideChoice = choice,
 			banner = bannerOf(v),
 			matchSummary = summaryOf(v),
 			roundNumber = v.roundNumber,
+			finisher = finisher,
+			tableBreak = breakSeat ~= nil,
+			breakSeat = breakSeat,
 		}
 	end
 

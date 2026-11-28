@@ -4,6 +4,7 @@
 
 local process = require("@lune/process")
 local ClientSettings = require("../src/client/Controllers/ClientSettings")
+local ClothCatalog = require("../src/shared/ClothCatalog")
 local PlayerDataClient = require("../src/client/Controllers/PlayerDataClient")
 local PlayerStats = require("../src/server/PlayerStats")
 local VirtualClock = require("./lib/VirtualClock")
@@ -111,10 +112,11 @@ local VALID = {
 	shakeLevel = "off",
 	soundEnabled = true,
 	tutorialSeen = true,
+	cloth = "lanme",
 }
 
 test("réglages valides : recopiés tels quels", function()
-	local settings = assert(PlayerStats.validateSettings(VALID), "valides")
+	local settings = assert(PlayerStats.validateSettings(VALID, ClothCatalog.BY_ID), "valides")
 	for key, value in VALID do
 		expect((settings :: any)[key], value, key)
 	end
@@ -134,18 +136,21 @@ test("réglages invalides : refusés en entier", function()
 		with("soundEnabled", 1),
 		with("viewModeChosen", nil),
 		with("tutorialSeen", "oui"),
+		with("cloth", "nappe-inconnue"),
+		with("cloth", 7),
+		with("cloth", nil),
 	}
 	for index, payload in bad do
-		expect(PlayerStats.validateSettings(payload), nil, `cas {index}`)
+		expect(PlayerStats.validateSettings(payload, ClothCatalog.BY_ID), nil, `cas {index}`)
 	end
-	expect(PlayerStats.validateSettings(nil), nil, "nil")
-	expect(PlayerStats.validateSettings("3d"), nil, "texte")
+	expect(PlayerStats.validateSettings(nil, ClothCatalog.BY_ID), nil, "nil")
+	expect(PlayerStats.validateSettings("3d", ClothCatalog.BY_ID), nil, "texte")
 end)
 
 test("champs en trop ignorés, jamais recopiés dans la sauvegarde", function()
 	local payload = table.clone(VALID) :: any
 	payload.coins = 1000000
-	local settings = assert(PlayerStats.validateSettings(payload), "valides")
+	local settings = assert(PlayerStats.validateSettings(payload, ClothCatalog.BY_ID), "valides")
 	expect((settings :: any).coins, nil, "pièces ignorées")
 end)
 
@@ -157,6 +162,56 @@ test("vue envoyée au client : une copie, pas la sauvegarde", function()
 	expect(data.stats.matchesWon, 0, "stats intactes")
 	expect(data.settings.viewMode, "3d", "réglages intacts")
 	expect(public.gained, 15, "pièces gagnées")
+end)
+
+print("Nappes madras")
+
+test("catalogue des nappes : identifiants uniques, noms, couleurs et bandes valides", function()
+	assert(#ClothCatalog.LIST >= 2, "au moins deux nappes au choix")
+	local seen = {}
+	local function validColor(rgb: { number }, label: string)
+		expect(#rgb, 3, `{label} : r, g, b`)
+		for _, value in rgb do
+			assert(value >= 0 and value <= 255 and value == math.floor(value), `{label} : composante {value}`)
+		end
+	end
+	for _, cloth in ClothCatalog.LIST do
+		assert(not seen[cloth.id], `identifiant en double : {cloth.id}`)
+		seen[cloth.id] = true
+		assert(#cloth.id > 0 and #cloth.id <= 32, `identifiant trop long : {cloth.id}`)
+		assert(#cloth.name > 0 and #cloth.description > 0, `nom ou description vide : {cloth.id}`)
+		assert(ClothCatalog.BY_ID[cloth.id] == cloth, `index : {cloth.id}`)
+		validColor(cloth.base, cloth.id)
+		assert(#cloth.bands >= 3, `{cloth.id} : trop peu de bandes pour un madras`)
+		for index, band in cloth.bands do
+			local label = `{cloth.id} bande {index}`
+			validColor(band.color, label)
+			assert(band.width > 0, `{label} : largeur`)
+			assert(band.offset >= 0 and band.offset + band.width <= cloth.repeatPixels, `{label} : sort du motif`)
+			assert(band.transparency >= 0 and band.transparency < 1, `{label} : transparence`)
+		end
+	end
+end)
+
+test("nappe par défaut identique partout ; inconnue = défaut ; le bouton fait le tour de toutes", function()
+	expect(ClothCatalog.isValid(ClothCatalog.DEFAULT_ID), true, "défaut existe")
+	expect(PlayerStats.DEFAULT_CLOTH, ClothCatalog.DEFAULT_ID, "serveur")
+	expect(PlayerStats.template().settings.cloth, ClothCatalog.DEFAULT_ID, "nouveau joueur")
+	expect(ClientSettings.DEFAULTS.cloth, ClothCatalog.DEFAULT_ID, "client")
+	expect(ClothCatalog.get("nappe-inconnue").id, ClothCatalog.DEFAULT_ID, "inconnue")
+	expect(ClothCatalog.get(nil).id, ClothCatalog.DEFAULT_ID, "nil")
+	expect(ClothCatalog.isValid(42), false, "nombre")
+	local visited = {}
+	local id = ClothCatalog.DEFAULT_ID
+	for _ = 1, #ClothCatalog.LIST do
+		visited[id] = true
+		id = ClothCatalog.nextId(id)
+	end
+	expect(id, ClothCatalog.DEFAULT_ID, "revient au début")
+	for _, cloth in ClothCatalog.LIST do
+		assert(visited[cloth.id], `jamais proposée : {cloth.id}`)
+	end
+	expect(ClothCatalog.nextId("nappe-inconnue"), ClothCatalog.DEFAULT_ID, "inconnue -> défaut")
 end)
 
 print("Client")
@@ -208,6 +263,7 @@ test("réglages sauvegardés appliqués au chargement, sans renvoi au serveur", 
 		shakeLevel = "strong",
 		soundEnabled = false,
 		tutorialSeen = true,
+		cloth = "soley",
 	}
 	local fresh = newClient()
 	fresh.client.onPlayerData(data)
@@ -218,6 +274,7 @@ test("réglages sauvegardés appliqués au chargement, sans renvoi au serveur", 
 	expect(values.shakeLevel, "strong", "secousse")
 	expect(values.soundEnabled, false, "sons")
 	expect(values.tutorialSeen, true, "tutoriel déjà vu")
+	expect(values.cloth, "soley", "nappe")
 	fresh.clock.advance(5)
 	expect(#fresh.sent, 0, "rien renvoyé au chargement")
 end)
@@ -248,7 +305,7 @@ test("changement de réglage : une seule sauvegarde après 1,5 s, même après p
 	expect(#h.sent, 1, "une sauvegarde")
 	expect(h.sent[1].shakeLevel, "off", "dernier choix")
 	expect(h.sent[1].effectsEnabled, false, "animations")
-	expect(PlayerStats.validateSettings(h.sent[1]) ~= nil, true, "accepté par le serveur")
+	expect(PlayerStats.validateSettings(h.sent[1], ClothCatalog.BY_ID) ~= nil, true, "accepté par le serveur")
 end)
 
 test("résumé du menu et pièces gagnées", function()
@@ -266,6 +323,17 @@ test("résumé du menu et pièces gagnées", function()
 	)
 	h.client.onPlayerData(PlayerStats.publicView(data, gained) :: any)
 	expect(h.gains[1], gained, "pièces annoncées")
+end)
+
+test("changer de nappe : sauvegardé et accepté par le serveur", function()
+	local h = newClient()
+	h.client.onPlayerData(PlayerStats.publicView(PlayerStats.template()) :: any)
+	h.settings.setCloth("flanbwayan")
+	h.clock.advance(PlayerDataClient.SAVE_DELAY_SECONDS + 0.1)
+	expect(#h.sent, 1, "une sauvegarde")
+	expect(h.sent[1].cloth, "flanbwayan", "nappe envoyée")
+	local saved = assert(PlayerStats.validateSettings(h.sent[1], ClothCatalog.BY_ID), "accepté")
+	expect(saved.cloth, "flanbwayan", "nappe sauvegardée")
 end)
 
 print(`\n{passed} réussis, {failed} échoués`)

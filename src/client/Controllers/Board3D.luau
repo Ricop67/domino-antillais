@@ -1,26 +1,36 @@
 --!strict
 -- Table 3D construite par code (aucun modèle) : sol, table en bois, nappe madras, lampe chaude,
--- dominos en Parts, chaîne en serpentin (TableLayout3D), dominos debout des adversaires, caméra scriptée.
+-- dominos en Parts, chaîne en serpentin (TableLayout3D), dominos debout des adversaires, avatars assis
+-- (SeatAvatars), caméra scriptée qu'on fait tourner du doigt (CameraOrbit).
 -- Pose : une main amène le domino et le claque ; la force fait trembler les dominos déjà posés.
 -- Même interface que Board2D. Tout est créé côté client : rien n'est répliqué.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 
 local Board2D = require(script.Parent.Board2D)
+local CameraOrbit = require(script.Parent.CameraOrbit)
 local ChainLayout = require(script.Parent.ChainLayout)
+local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
 local DominoTile = require(script.Parent.DominoTile)
 local EffectsConfig = require(script.Parent.EffectsConfig)
+local Finisher = require(script.Parent.Finisher)
+local FinisherCinematic = require(script.Parent.FinisherCinematic)
 local GameClient = require(script.Parent.GameClient)
 local HandAnimator3D = require(script.Parent.HandAnimator3D)
+local JewelCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("JewelCatalog"))
+local LakouScene = require(script.Parent.LakouScene)
 local MadrasBackground = require(script.Parent.MadrasBackground)
+local SeatAvatars = require(script.Parent.SeatAvatars)
+local TableBreak3D = require(script.Parent.TableBreak3D)
 local TableLayout3D = require(script.Parent.TableLayout3D)
 
 local ORIGIN = Vector3.new(0, 80, 900) -- loin du lieu d'apparition des personnages
 local WOOD = Color3.fromRGB(112, 68, 40)
 local DARK_WOOD = Color3.fromRGB(64, 40, 26)
-local FLOOR = Color3.fromRGB(46, 33, 26)
 local MAT = Color3.fromRGB(14, 66, 42)
 local GOLD = Color3.fromRGB(214, 172, 64)
 local IVORY = Color3.fromRGB(244, 238, 222)
@@ -36,6 +46,7 @@ local SHAKE_STUDS_PER_PIXEL = 0.012
 local START_HEIGHT = 1.2 -- hauteur de départ du vol au-dessus du plateau
 local SURFACE_Y = 0.06 -- dessus du tapis de jeu
 local RENDER_STEP = "DominoCamera3D"
+local SHOW_MINE_YAW = math.rad(35) -- au-delà, mon propre avatar apparaît (sinon il cache la table)
 
 type TileEntry = {
 	body: Part,
@@ -109,17 +120,27 @@ local function attach(
 	return piece
 end
 
-local function buildScene(folder: Folder)
+-- Motif madras peint sur une face d'une pièce de la nappe.
+local function madrasSurface(part: Part, face: Enum.NormalId, cloth: ClothCatalog.Cloth): MadrasBackground.Madras
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "Madras"
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = CLOTH_PIXELS_PER_STUD
+	gui.LightInfluence = 1
+	gui.Parent = part
+	local frame = Instance.new("Frame")
+	frame.Name = "Pattern"
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.BorderSizePixel = 0
+	frame.Parent = gui
+	return MadrasBackground.build(frame, cloth)
+end
+
+-- Renvoie les surfaces madras de la nappe (pour changer de nappe sans tout reconstruire).
+local function buildScene(folder: Folder, cloth: ClothCatalog.Cloth): { MadrasBackground.Madras }
 	local size = TableLayout3D.TABLE
 
-	newPart(
-		folder,
-		"Floor",
-		Vector3.new(140, 1, 140),
-		at(0, -size.thickness - size.legHeight - 0.5, 0),
-		FLOOR,
-		Enum.Material.WoodPlanks
-	)
 	newPart(
 		folder,
 		"TableTop",
@@ -141,28 +162,62 @@ local function buildScene(folder: Folder)
 		end
 	end
 
-	-- nappe madras : le motif 2D peint sur le dessus
-	local cloth = newPart(
+	-- nappe madras : couvre tout le dessus et retombe sur les quatre côtés
+	local surfaces: { MadrasBackground.Madras } = {}
+	local outerWidth = size.width + 2 * size.clothOverhang
+	local outerDepth = size.depth + 2 * size.clothOverhang
+	local thin = 0.04
+	local top = newPart(
 		folder,
 		"Cloth",
-		Vector3.new(size.clothWidth, 0.04, size.clothDepth),
-		at(0, 0.02, 0),
+		Vector3.new(outerWidth, thin, outerDepth),
+		at(0, thin / 2, 0),
 		Color3.new(1, 1, 1),
 		Enum.Material.Fabric
 	)
-	local clothGui = Instance.new("SurfaceGui")
-	clothGui.Name = "Madras"
-	clothGui.Face = Enum.NormalId.Top
-	clothGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	clothGui.PixelsPerStud = CLOTH_PIXELS_PER_STUD
-	clothGui.LightInfluence = 1
-	clothGui.Parent = cloth
-	local pattern = Instance.new("Frame")
-	pattern.Name = "Pattern"
-	pattern.Size = UDim2.fromScale(1, 1)
-	pattern.BorderSizePixel = 0
-	pattern.Parent = clothGui
-	MadrasBackground.build(pattern)
+	table.insert(surfaces, madrasSurface(top, Enum.NormalId.Top, cloth))
+	local skirtY = thin - size.clothDrop / 2
+	type Skirt = { name: string, size: Vector3, cframe: CFrame, face: Enum.NormalId }
+	local longSide = Vector3.new(outerWidth + 2 * thin, size.clothDrop, thin)
+	local shortSide = Vector3.new(thin, size.clothDrop, outerDepth)
+	local skirts: { Skirt } = {
+		{
+			name = "Front",
+			size = longSide,
+			cframe = at(0, skirtY, outerDepth / 2 + thin / 2),
+			face = Enum.NormalId.Back,
+		},
+		{
+			name = "Back",
+			size = longSide,
+			cframe = at(0, skirtY, -outerDepth / 2 - thin / 2),
+			face = Enum.NormalId.Front,
+		},
+		{
+			name = "Left",
+			size = shortSide,
+			cframe = at(-outerWidth / 2 - thin / 2, skirtY, 0),
+			face = Enum.NormalId.Left,
+		},
+		{
+			name = "Right",
+			size = shortSide,
+			cframe = at(outerWidth / 2 + thin / 2, skirtY, 0),
+			face = Enum.NormalId.Right,
+		},
+	}
+	for _, skirt in skirts do
+		local part = newPart(
+			folder,
+			`ClothSide{skirt.name}`,
+			skirt.size,
+			skirt.cframe,
+			Color3.new(1, 1, 1),
+			Enum.Material.Fabric
+		)
+		part.CastShadow = false
+		table.insert(surfaces, madrasSurface(part, skirt.face, cloth))
+	end
 
 	-- tapis de jeu foncé bordé d'or : contraste pour les dominos
 	newPart(
@@ -188,10 +243,12 @@ local function buildScene(folder: Folder)
 	lamp.CastShadow = false
 	local light = Instance.new("PointLight")
 	light.Color = LAMP
-	light.Range = 22
-	light.Brightness = 2.2
+	light.Range = 18
+	light.Brightness = 1.5 -- plus doux : les dominos ivoire ne « brillent » plus
 	light.Shadows = true
 	light.Parent = lamp
+
+	return surfaces
 end
 
 local function restCFrame(tile: TableLayout3D.Tile3D): CFrame
@@ -209,7 +266,13 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 
 	local folder = Instance.new("Folder")
 	folder.Name = "DominoTable3D"
-	buildScene(folder)
+	local clothSurfaces = buildScene(folder, ClothCatalog.get(settings.get().cloth))
+	local stopClothSync = settings.onChanged(function(values)
+		local cloth = ClothCatalog.get(values.cloth)
+		for _, surface in clothSurfaces do
+			surface.setCloth(cloth)
+		end
+	end)
 	local tilesFolder = Instance.new("Folder")
 	tilesFolder.Name = "Chain"
 	tilesFolder.Parent = folder
@@ -237,28 +300,110 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 	local random = Random.new()
 	local connections: { RBXScriptConnection } = {}
 
-	-- Caméra : derrière mon siège, recadrée quand l'écran change (rotation, fenêtre).
-	local baseCFrame = CFrame.new()
+	-- Décor du lakou (sol, case, guirlande, arbres, lumière du soir) et avatars assis.
+	local size = TableLayout3D.TABLE
+	local floorY = -size.thickness - size.legHeight
+	local lakou = LakouScene.build(folder, at, floorY)
+	local avatars = SeatAvatars.new(folder, at, floorY)
+
+	-- Caméra : derrière mon siège, recadrée quand l'écran change ; on la fait tourner en glissant.
+	local basePlan: TableLayout3D.CameraPlan? = nil
 	local shakeOffset = CFrame.new()
+	local cinematicCamera: CFrame? = nil -- coup final : la cinématique tient la caméra
+	local stopCinematic: (() -> ())? = nil
+	local orbit = CameraOrbit.new()
 	local function updateCamera()
 		local viewport = camera.ViewportSize
 		if viewport.X <= 0 or viewport.Y <= 0 then
 			return
 		end
-		local plan = TableLayout3D.camera(viewport.X / viewport.Y, camera.FieldOfView)
-		baseCFrame = CFrame.lookAt(
-			ORIGIN + Vector3.new(plan.eye.x, plan.eye.y, plan.eye.z),
-			ORIGIN + Vector3.new(plan.target.x, plan.target.y, plan.target.z)
-		)
+		basePlan = TableLayout3D.camera(viewport.X / viewport.Y, camera.FieldOfView)
 	end
 	updateCamera()
 	table.insert(connections, camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateCamera))
-	RunService:BindToRenderStep(RENDER_STEP, Enum.RenderPriority.Camera.Value + 1, function()
+	RunService:BindToRenderStep(RENDER_STEP, Enum.RenderPriority.Camera.Value + 1, function(deltaTime: number)
 		if camera.CameraType ~= Enum.CameraType.Scriptable then
 			camera.CameraType = Enum.CameraType.Scriptable
 		end
-		camera.CFrame = baseCFrame * shakeOffset
+		local plan = basePlan
+		if plan == nil then
+			return
+		end
+		local cinematic = cinematicCamera
+		if cinematic then
+			camera.CFrame = cinematic * shakeOffset
+			return
+		end
+		orbit.step(deltaTime)
+		local view = TableLayout3D.orbit(plan, orbit.getYaw(), orbit.getPitch())
+		camera.CFrame = CFrame.lookAt(
+			ORIGIN + Vector3.new(view.eye.x, view.eye.y, view.eye.z),
+			ORIGIN + Vector3.new(view.target.x, view.target.y, view.target.z)
+		) * shakeOffset
+		avatars.setMineVisible(math.abs(orbit.getYaw()) > SHOW_MINE_YAW)
 	end)
+
+	-- Glisser sur la table (hors interface) fait tourner la caméra ; double-tap : retour à ma place.
+	local dragInput: InputObject? = nil
+	local dragStart = Vector2.zero
+	local dragging = false
+	local lastTapAt = -math.huge
+	local function isPointer(input: InputObject): boolean
+		return input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1
+	end
+	table.insert(
+		connections,
+		UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+			if processed or dragInput ~= nil or not isPointer(input) then
+				return
+			end
+			dragInput = input
+			dragStart = Vector2.new(input.Position.X, input.Position.Y)
+			dragging = false
+		end)
+	)
+	table.insert(
+		connections,
+		UserInputService.InputChanged:Connect(function(input: InputObject)
+			local current = dragInput
+			if current == nil then
+				return
+			end
+			local sameTouch = input == current
+			local mouseMove = current.UserInputType == Enum.UserInputType.MouseButton1
+				and input.UserInputType == Enum.UserInputType.MouseMovement
+			if not (sameTouch or mouseMove) then
+				return
+			end
+			local position = Vector2.new(input.Position.X, input.Position.Y)
+			if not dragging and (position - dragStart).Magnitude >= CameraOrbit.DRAG_THRESHOLD then
+				dragging = true
+			end
+			if dragging then
+				orbit.drag(input.Delta.X, input.Delta.Y, camera.ViewportSize.Y)
+			end
+		end)
+	)
+	table.insert(
+		connections,
+		UserInputService.InputEnded:Connect(function(input: InputObject)
+			if input ~= dragInput then
+				return
+			end
+			dragInput = nil
+			if dragging then
+				return
+			end
+			local now = os.clock()
+			if now - lastTapAt <= CameraOrbit.DOUBLE_TAP_SECONDS then
+				orbit.recenter()
+				lastTapAt = -math.huge
+			else
+				lastTapAt = now
+			end
+		end)
+	)
+	local wasMyTurn = false
 
 	local function effectsOn(): boolean
 		return settings.get().effectsEnabled
@@ -306,7 +451,12 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		return body
 	end
 
-	local function skinColor(isMine: boolean): Color3
+	-- Couleur de la main : la peau de l'avatar assis à cette place (le mien : mon personnage).
+	local function skinColor(isMine: boolean, seatPosition: GameClient.SeatPosition?): Color3
+		local seated = avatars.skinColor(if isMine then "bottom" else seatPosition or "top")
+		if seated then
+			return seated
+		end
 		if isMine then
 			local character = Players.LocalPlayer.Character
 			local bodyColors = if character then character:FindFirstChildOfClass("BodyColors") else nil
@@ -399,7 +549,14 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 	end
 
 	-- La main amène le domino de la main du joueur (ou du bord de l'adversaire) et le claque.
-	local function placeWithHand(entry: TileEntry, from: Vector3, unit: number)
+	local function placeWithHand(
+		entry: TileEntry,
+		from: Vector3,
+		unit: number,
+		jewel: JewelCatalog.Jewel?,
+		skin: Color3,
+		arm: SeatAvatars.ArmRig?
+	)
 		entry.flying = true
 		entry.token += 1
 		local token = entry.token
@@ -409,7 +566,9 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			from = from,
 			rest = entry.rest,
 			power = entry.power,
-			color = skinColor(entry.isMine),
+			color = skin,
+			arm = arm,
+			jewel = jewel,
 			unit = unit,
 			onImpact = function()
 				if entry.token == token and entry.flying then
@@ -434,7 +593,14 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 				end
 			end
 		end
-		local x, z = TableLayout3D.seatAnchor(source.seatPosition or "bottom")
+		-- adversaire : le domino part de la main de son avatar (sinon du bord de table devant lui)
+		local position = source.seatPosition or "bottom"
+		local rig = if source.isMine then nil else avatars.armRig(position)
+		if rig then
+			local hand = rig.hand()
+			return Vector3.new(hand.X, math.max(hand.Y, ORIGIN.Y + START_HEIGHT * 0.5), hand.Z)
+		end
+		local x, z = TableLayout3D.seatAnchor(position)
 		return ORIGIN + Vector3.new(x, START_HEIGHT, z)
 	end
 
@@ -470,8 +636,163 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		end
 	end
 
+	-- Casse de table (coup final réussi) : tout vole, puis réparation à la partie suivante.
+	local breakPending = false
+	local restoreBreak: (() -> ())? = nil
+	local destroyed = false
+	local SCENE_HIDDEN = { TableTop = true, Cloth = true, MatBorder = true, Mat = true }
+	local function breakTable()
+		local hidden: { BasePart } = {}
+		local dropped: { BasePart } = {}
+		for _, child in folder:GetChildren() do
+			if child:IsA("BasePart") then
+				if SCENE_HIDDEN[child.Name] then
+					table.insert(hidden, child)
+				elseif child.Name == "Leg" or string.sub(child.Name, 1, 9) == "ClothSide" then
+					table.insert(dropped, child)
+				end
+			end
+		end
+		local thrown: { BasePart } = {}
+		for tileId, entry in tiles do
+			entry.flying = false
+			stopTween(entry)
+			table.insert(thrown, entry.body)
+			tiles[tileId] = nil
+		end
+		for position, parts in rows do
+			for _, part in parts do
+				standingRest[part] = nil
+				table.insert(thrown, part)
+			end
+			rows[position] = nil
+		end
+		leftHighlight.Enabled = false
+		rightHighlight.Enabled = false
+		local base = ClothCatalog.get(settings.get().cloth).base
+		restoreBreak = TableBreak3D.run({
+			folder = folder,
+			screenGui = screenGui,
+			at = at,
+			tableSize = Vector3.new(size.width, size.thickness, size.depth),
+			wood = WOOD,
+			cloth = Color3.fromRGB(base[1], base[2], base[3]),
+			mat = MAT,
+			matRect = { x = 0, z = 0, width = size.playWidth + 0.3, depth = size.playDepth + 0.3 },
+			hidden = hidden,
+			dropped = dropped,
+			thrown = thrown,
+		})
+	end
+
+	-- Coup final : cinématique façon animé, bras au ralenti, puis casse (à Finisher.BREAK_DELAY).
+	local function startFinisher(
+		model: GameClient.DisplayModel,
+		entry: TileEntry,
+		source: Board2D.PlacementSource,
+		unit: number
+	)
+		local position: TableLayout3D.SeatPosition = if source.isMine then "bottom" else source.seatPosition or "top"
+		local winnerName = "TOI"
+		for _, opponent in model.opponents do
+			if opponent.seat == model.breakSeat then
+				winnerName = string.upper(opponent.name)
+			end
+		end
+		local head, torso = avatars.focus(position)
+		local anchorX, anchorZ = TableLayout3D.seatAnchor(position)
+		local from = worldStart(source)
+		entry.body.CFrame = CFrame.new(from) -- dans la main, jusqu'au geste
+		avatars.forceMineVisible(true)
+		local stop = stopCinematic
+		if stop then
+			stop()
+		end
+		stopCinematic = FinisherCinematic.play({
+			screenGui = screenGui,
+			folder = folder,
+			winnerName = winnerName,
+			head = head,
+			torso = torso,
+			seatPoint = at(anchorX, 0, anchorZ).Position,
+			tile = entry.rest.Position,
+			center = at(0, 0, 0).Position,
+			setCamera = function(cframe: CFrame?)
+				cinematicCamera = cframe
+				if cframe == nil then
+					avatars.forceMineVisible(false)
+				end
+			end,
+		})
+		task.delay(Finisher.CLOSEUP_SECONDS, function()
+			if destroyed or entry.body.Parent == nil then
+				return -- table quittée, ou domino déjà emporté
+			end
+			local natural = EffectsConfig.FLY_SECONDS + EffectsConfig.slam(entry.power).slamSeconds
+			local jewelId = if source.isMine then settings.get().jewel else source.jewel
+			entry.flying = true
+			entry.token += 1
+			local token = entry.token
+			entry.cancelHand = HandAnimator3D.place({
+				parent = folder,
+				body = entry.body,
+				from = from,
+				rest = entry.rest,
+				power = entry.power,
+				color = skinColor(source.isMine, source.seatPosition),
+				unit = unit,
+				jewel = JewelCatalog.get(jewelId),
+				arm = avatars.armRig(position),
+				timeScale = Finisher.slowMotion(natural),
+				onImpact = function()
+					if entry.token == token and entry.flying then
+						land(entry)
+					end
+				end,
+			})
+		end)
+	end
+
 	local function render(model: GameClient.DisplayModel, source: Board2D.PlacementSource?)
+		if model.tableBreak then
+			if not breakPending and restoreBreak == nil and effectsOn() then
+				breakPending = true
+				task.delay(Finisher.BREAK_DELAY, function()
+					if breakPending and not destroyed then
+						breakPending = false
+						breakTable()
+					end
+				end)
+			end
+			if restoreBreak then
+				return -- table en morceaux : rien à replacer jusqu'à la partie suivante
+			end
+		else
+			breakPending = false
+			local restore = restoreBreak
+			if restore then
+				restoreBreak = nil
+				restore()
+			end
+		end
+
 		renderRows(model)
+
+		-- avatars autour de la table (moi en bas, caché tant que la caméra est derrière moi)
+		if model.mySeat > 0 then
+			local seats: { SeatAvatars.SeatInfo } = {
+				{ position = "bottom", seat = model.mySeat, userId = Players.LocalPlayer.UserId },
+			}
+			for _, opponent in model.opponents do
+				table.insert(seats, { position = opponent.position, seat = opponent.seat, userId = opponent.userId })
+			end
+			avatars.sync(seats)
+		end
+		-- mon tour : la caméra revient à ma place
+		if model.isMyTurn and not wasMyTurn then
+			orbit.recenter()
+		end
+		wasMyTurn = model.isMyTurn
 		local chain3d = TableLayout3D.chain(ChainLayout.layout, model.chain, model.chainAnchor)
 
 		local newIds: { number } = {}
@@ -519,9 +840,20 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 					token = 0,
 				}
 				tiles[tile.tileId] = created
-				if tile.tileId == placedId and source then
+				if tile.tileId == placedId and source and model.tableBreak and effectsOn() then
+					startFinisher(model, created, source, chain3d.unit)
+				elseif tile.tileId == placedId and source then
 					if effectsOn() then
-						placeWithHand(created, worldStart(source), chain3d.unit)
+						-- mon bijou : celui des réglages (tout de suite) ; adversaire : celui envoyé par le serveur
+						local jewelId = if source.isMine then settings.get().jewel else source.jewel
+						placeWithHand(
+							created,
+							worldStart(source),
+							chain3d.unit,
+							JewelCatalog.get(jewelId),
+							skinColor(source.isMine, source.seatPosition),
+							avatars.armRig(if source.isMine then "bottom" else source.seatPosition or "top")
+						)
 					else
 						options.onTileLanded(isMine, source.power)
 					end
@@ -551,6 +883,7 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 
 	local function destroy()
 		RunService:UnbindFromRenderStep(RENDER_STEP)
+		stopClothSync()
 		for _, connection in connections do
 			connection:Disconnect()
 		end
@@ -558,6 +891,19 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			entry.flying = false
 			stopTween(entry)
 		end
+		destroyed = true
+		local stop = stopCinematic
+		stopCinematic = nil
+		if stop then
+			stop()
+		end
+		local restore = restoreBreak
+		restoreBreak = nil
+		if restore then
+			restore()
+		end
+		avatars.destroy()
+		lakou.destroy()
 		folder:Destroy()
 		camera.CameraType = Enum.CameraType.Custom
 	end

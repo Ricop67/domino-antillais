@@ -8,9 +8,12 @@
 --                                     ou { action: "joinPrivate", code: string }
 --   LobbyState    serveur -> client : LobbyState (voir server/Lobby) : menu ou assis, code privé, erreur
 --   PlayerData    serveur -> client : PublicData (voir server/PlayerStats) : SES pièces, stats et réglages
---   SaveSettings  client -> serveur : réglages { viewMode, viewModeChosen, effectsEnabled, shakeLevel, soundEnabled }
+--   SaveSettings  client -> serveur : réglages { viewMode, viewModeChosen, effectsEnabled, shakeLevel, soundEnabled, cloth, ... }
 --   QuickChat     client -> serveur : { phraseId: string } (phrase prédéfinie, voir shared/QuickChat)
 --   ChatBubble    serveur -> client : { seat: number, phraseId: string } (joueurs de la même table)
+--   ShopRequest   client -> serveur : { clothId: string } (achat en pièces ; Robux = Game Pass, vu par le serveur)
+--   StudioDebug   client -> serveur : { action: "boost" | "finisher" } ; écouté UNIQUEMENT dans Studio
+--   StudioDebugResult serveur -> client : { action: string, ok: boolean } (message de confirmation)
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -26,6 +29,9 @@ local EVENT_NAMES = {
 	"SaveSettings",
 	"QuickChat",
 	"ChatBubble",
+	"ShopRequest",
+	"StudioDebug",
+	"StudioDebugResult",
 }
 
 export type PlayRequest = {
@@ -43,6 +49,9 @@ export type Remotes = {
 	SaveSettings: RemoteEvent,
 	QuickChat: RemoteEvent,
 	ChatBubble: RemoteEvent,
+	ShopRequest: RemoteEvent,
+	StudioDebug: RemoteEvent,
+	StudioDebugResult: RemoteEvent,
 }
 
 local function createFolder(): Instance
@@ -78,6 +87,9 @@ local remotes: Remotes = {
 	SaveSettings = getEvent("SaveSettings"),
 	QuickChat = getEvent("QuickChat"),
 	ChatBubble = getEvent("ChatBubble"),
+	ShopRequest = getEvent("ShopRequest"),
+	StudioDebug = getEvent("StudioDebug"),
+	StudioDebugResult = getEvent("StudioDebugResult"),
 }
 
 return remotes

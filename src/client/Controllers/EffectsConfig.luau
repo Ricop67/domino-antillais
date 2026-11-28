@@ -14,6 +14,8 @@ export type SoundName =
 	| "roundLose"
 	| "matchWin"
 	| "cochon"
+	| "chatPop"
+	| "tableBreak"
 
 local EffectsConfig = {}
 
@@ -27,6 +29,8 @@ EffectsConfig.SOUND_IDS = table.freeze({
 	roundLose = "",
 	matchWin = "",
 	cochon = "",
+	chatPop = "", -- bulle de tchatche (joué quand la phrase n'a pas de voix)
+	tableBreak = "", -- coup final réussi : la table casse
 } :: { [SoundName]: string })
 
 -- Voix de la tchatche, une par phrase (identifiants de shared/QuickChat). "" = pas de voix.
@@ -47,6 +51,12 @@ EffectsConfig.CHAT_VOICE_IDS = table.freeze({
 
 EffectsConfig.SOUND_VOLUME = 0.7
 
+-- Son d'une bulle de tchatche : la voix de la phrase si elle existe, sinon le petit « pop ».
+function EffectsConfig.chatSound(phraseId: string): "voice" | "pop"
+	local id = EffectsConfig.CHAT_VOICE_IDS[phraseId]
+	return if id and EffectsConfig.toAssetId(id) then "voice" else "pop"
+end
+
 -- Secousse de l'interface au claquer (pixels au départ, puis amortie).
 EffectsConfig.SHAKE_PIXELS = table.freeze({
 	strong = 9,
@@ -54,6 +64,8 @@ EffectsConfig.SHAKE_PIXELS = table.freeze({
 	off = 0,
 })
 EffectsConfig.SHAKE_SECONDS = 0.18
+EffectsConfig.BREAK_SHAKE_SCALE = 4 -- casse de table : secousse bien plus forte...
+EffectsConfig.BREAK_SHAKE_SECONDS = 1.1 -- ... et bien plus longue
 
 -- Animation de pose.
 EffectsConfig.FLY_SECONDS = 0.24 -- trajet main -> table

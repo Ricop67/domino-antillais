@@ -3,6 +3,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage.Shared
 local BotAI = require(Shared.Bot.BotAI)
@@ -11,7 +12,9 @@ local Remotes = require(Shared.Remotes)
 local RulesConfig = require(Shared.Rules.RulesConfig)
 local RulesEngine = require(Shared.Rules.RulesEngine)
 local TileDefs = require(Shared.Rules.TileDefs)
+local BotAvatarService = require(script.Parent.Services.BotAvatarService)
 local DataService = require(script.Parent.Services.DataService)
+local ShopService = require(script.Parent.Services.ShopService)
 local GameService = require(script.Parent.GameService)
 local ChatService = require(script.Parent.ChatService)
 local Lobby = require(script.Parent.Lobby)
@@ -61,6 +64,7 @@ local lobby = Lobby.new({
 			onClosed = options.onClosed,
 			onMatchEnd = DataService.recordMatch,
 			autoFill = not options.isPrivate,
+			getJewel = DataService.getJewel,
 		})
 	end,
 	send = function(player: Player, state: Lobby.LobbyState)
@@ -94,10 +98,36 @@ Remotes.QuickChat.OnServerEvent:Connect(function(player: Player, payload: any)
 	end)
 end)
 
--- Sauvegarde : chaque joueur reçoit ses propres données (pièces, stats, réglages).
+-- Sauvegarde : chaque joueur reçoit ses propres données (pièces, stats, réglages, nappes).
+-- Au premier envoi (profil chargé), on vérifie aussi ses Game Passes déjà achetés.
+ShopService.start()
+task.spawn(BotAvatarService.start) -- avatars des bots, copiés par chaque client autour de sa table 3D
 DataService.start(function(player: Player, data: PlayerStats.PublicData)
 	Remotes.PlayerData:FireClient(player, data)
+	task.spawn(ShopService.syncPasses, player)
 end)
+
+-- Boutique : achat en pièces, validé par DataService (prix, solde, déjà possédée).
+Remotes.ShopRequest.OnServerEvent:Connect(function(player: Player, payload: any)
+	DataService.buyCloth(player, payload)
+end)
+
+-- Raccourcis de test : UNIQUEMENT dans Roblox Studio. Sur un vrai serveur, la requête n'est même pas écoutée.
+if RunService:IsStudio() then
+	Remotes.StudioDebug.OnServerEvent:Connect(function(player: Player, payload: any)
+		local action = if typeof(payload) == "table" then rawget(payload, "action") else nil
+		local ok = false
+		if action == "boost" then
+			ok = DataService.debugBoost(player)
+		elseif action == "finisher" then
+			local gameTable = lobby.getTable(player.UserId)
+			ok = gameTable ~= nil and gameTable.debugFinisher(player.UserId)
+		else
+			return
+		end
+		Remotes.StudioDebugResult:FireClient(player, { action = action, ok = ok })
+	end)
+end
 
 Remotes.SaveSettings.OnServerEvent:Connect(function(player: Player, payload: any)
 	DataService.saveSettings(player, payload)

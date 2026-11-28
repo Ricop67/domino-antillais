@@ -190,6 +190,36 @@ def cochon():
     return sound
 
 
+def chat_pop():
+    """« Plop » de bulle de tchatche : petite goutte qui monte, joué quand la phrase n'a pas de voix."""
+    seconds = 0.14
+    t = time_axis(seconds)
+    freq = 520 + 900 * (t / seconds) ** 0.7
+    phase = 2 * np.pi * np.cumsum(freq) / RATE
+    env = (1 - np.exp(-t / 0.003)) * np.exp(-t / 0.04)
+    return (np.sin(phase) + 0.2 * np.sin(2 * phase)) * env
+
+
+def table_break():
+    """Casse de table : éclair (craquement), grand boum, bois qui éclate, dominos qui retombent."""
+    seconds = 2.6
+    base = silence(seconds)
+    crack = highpass(rng.standard_normal(int(RATE * 0.25)), 1500) * decay(0.25, 0.035) * 1.4
+    base = mix_at(base, crack, 0)
+    boom = resonance(52, 1.8, 0.45, 1.6) + resonance(78, 1.8, 0.3, 1.0) + resonance(36, 1.8, 0.6, 0.8)
+    rumble = lowpass(rng.standard_normal(int(RATE * 1.8)), 220) * decay(1.8, 0.5) * 1.2
+    base = mix_at(base, boom + rumble, 0.04)
+    # éclats de bois : coups secs aléatoires, de plus en plus espacés
+    for index in range(9):
+        start = 0.05 + 0.5 * (index / 9) ** 1.4 + rng.uniform(0, 0.03)
+        base = mix_at(base, knock(0.18) * rng.uniform(0.5, 1.0), start)
+    # dominos qui retombent sur le sol
+    for index in range(12):
+        start = 0.55 + rng.uniform(0, 1.5)
+        base = mix_at(base, domino_hit(rng.uniform(0.2, 0.6), 0.25) * rng.uniform(0.25, 0.55), start)
+    return base
+
+
 SOUNDS = {
     "clack": clack,
     "tocToc": toc_toc,
@@ -200,6 +230,8 @@ SOUNDS = {
     "roundLose": round_lose,
     "matchWin": match_win,
     "cochon": cochon,
+    "chatPop": chat_pop,
+    "tableBreak": table_break,
 }
 
 

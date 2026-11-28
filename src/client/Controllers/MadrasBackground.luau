@@ -1,34 +1,25 @@
 --!strict
--- Nappe madras générée par code (aucune image) : bandes jaune, rouge et vert qui se croisent.
+-- Nappe madras générée par code (aucune image) d'après un motif de shared/ClothCatalog.
 -- Les bandes sont semi-transparentes : leurs croisements créent les carreaux mélangés.
 
-local BASE = Color3.fromRGB(240, 184, 30) -- jaune
-local RED = Color3.fromRGB(196, 28, 40)
-local DEEP_RED = Color3.fromRGB(120, 16, 30)
-local GREEN = Color3.fromRGB(18, 118, 62)
-local WHITE = Color3.fromRGB(255, 250, 235)
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local REPEAT = 150 -- taille d'un motif, en pixels
+local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
 
-type Band = { offset: number, width: number, color: Color3, transparency: number }
-
--- Un motif ; il est répété sur tout l'écran, à la verticale et à l'horizontale.
-local BANDS: { Band } = {
-	{ offset = 0, width = 38, color = RED, transparency = 0.35 },
-	{ offset = 44, width = 4, color = WHITE, transparency = 0.45 },
-	{ offset = 54, width = 24, color = GREEN, transparency = 0.35 },
-	{ offset = 84, width = 3, color = DEEP_RED, transparency = 0.4 },
-	{ offset = 96, width = 14, color = RED, transparency = 0.5 },
-	{ offset = 118, width = 4, color = GREEN, transparency = 0.45 },
-	{ offset = 132, width = 2, color = WHITE, transparency = 0.5 },
+export type Madras = {
+	setCloth: (cloth: ClothCatalog.Cloth) -> (),
 }
 
 local MadrasBackground = {}
 
-local function addBand(parent: Instance, band: Band, start: number, horizontal: boolean)
+local function toColor(rgb: ClothCatalog.Rgb): Color3
+	return Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+end
+
+local function addBand(parent: Instance, band: ClothCatalog.Band, start: number, horizontal: boolean)
 	local frame = Instance.new("Frame")
 	frame.Name = "Band"
-	frame.BackgroundColor3 = band.color
+	frame.BackgroundColor3 = toColor(band.color)
 	frame.BackgroundTransparency = band.transparency
 	frame.BorderSizePixel = 0
 	if horizontal then
@@ -41,9 +32,9 @@ local function addBand(parent: Instance, band: Band, start: number, horizontal: 
 	frame.Parent = parent
 end
 
--- Remplit `parent` avec le motif ; reconstruit si la taille de l'écran change.
-function MadrasBackground.build(parent: Frame)
-	parent.BackgroundColor3 = BASE
+-- Remplit `parent` avec le motif ; reconstruit si la taille change ou si on change de nappe.
+function MadrasBackground.build(parent: Frame, initial: ClothCatalog.Cloth?): Madras
+	local cloth = initial or ClothCatalog.get(ClothCatalog.DEFAULT_ID)
 	parent.BackgroundTransparency = 0
 	parent.ClipsDescendants = true
 
@@ -53,28 +44,62 @@ function MadrasBackground.build(parent: Frame)
 	pattern.Size = UDim2.fromScale(1, 1)
 	pattern.Parent = parent
 
+	-- reflet brillant des nappes Robux : un dégradé blanc en diagonale, par-dessus le motif
+	local sheen = Instance.new("Frame")
+	sheen.Name = "Sheen"
+	sheen.Size = UDim2.fromScale(1, 1)
+	sheen.BackgroundColor3 = Color3.new(1, 1, 1)
+	sheen.BorderSizePixel = 0
+	sheen.ZIndex = 2
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = 35
+	gradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.42, 0.95),
+		NumberSequenceKeypoint.new(0.5, 0.62),
+		NumberSequenceKeypoint.new(0.58, 0.95),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	gradient.Parent = sheen
+	sheen.Parent = parent
+
 	local builtFor = Vector2.zero
+	local builtCloth: ClothCatalog.Cloth? = nil
 	local function rebuild()
 		local size = parent.AbsoluteSize
-		if size == builtFor or size.X <= 0 or size.Y <= 0 then
+		if (size == builtFor and builtCloth == cloth) or size.X <= 0 or size.Y <= 0 then
 			return
 		end
 		builtFor = size
+		builtCloth = cloth
+		parent.BackgroundColor3 = toColor(cloth.base)
+		sheen.Visible = cloth.sheen
 		pattern:ClearAllChildren()
-		for start = 0, size.X, REPEAT do
-			for _, band in BANDS do
+		for start = 0, size.X, cloth.repeatPixels do
+			for _, band in cloth.bands do
 				addBand(pattern, band, start, false)
 			end
 		end
-		for start = 0, size.Y, REPEAT do
-			for _, band in BANDS do
+		for start = 0, size.Y, cloth.repeatPixels do
+			for _, band in cloth.bands do
 				addBand(pattern, band, start, true)
 			end
 		end
 	end
 
 	parent:GetPropertyChangedSignal("AbsoluteSize"):Connect(rebuild)
+	parent.BackgroundColor3 = toColor(cloth.base)
+	sheen.Visible = cloth.sheen
 	rebuild()
+
+	return {
+		setCloth = function(newCloth: ClothCatalog.Cloth)
+			if newCloth ~= cloth then
+				cloth = newCloth
+				rebuild()
+			end
+		end,
+	}
 end
 
 return MadrasBackground

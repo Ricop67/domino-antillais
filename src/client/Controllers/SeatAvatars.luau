@@ -1,0 +1,421 @@
+--!strict
+-- Avatars assis autour de la table 3D : le vrai avatar Roblox de chaque joueur (copie locale de son
+-- personnage) ou un avatar de bot (ReplicatedStorage.BotAvatars, fabriqué par le serveur).
+-- Copies purement visuelles, sur ce client seulement : rien n'est répliqué, aucune physique.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local TableLayout3D = require(script.Parent.TableLayout3D)
+
+export type SeatInfo = {
+	position: TableLayout3D.SeatPosition,
+	seat: number, -- siège côté serveur (choix de l'avatar de bot)
+	userId: number?, -- nil : bot
+}
+
+-- Bras de l'avatar pour poser un domino : HandAnimator3D dessine un bras qui part de l'épaule.
+export type ArmRig = {
+	shoulder: () -> Vector3, -- position actuelle de l'épaule (suit le corps penché)
+	hand: () -> Vector3, -- main au repos (départ du domino des adversaires)
+	sleeve: Color3, -- haut du bras
+	parts: { upper: BasePart, lower: BasePart, hand: BasePart }?, -- vraies pièces du bras (copiées pour le geste)
+	begin: () -> (), -- se penche, cache son vrai bras
+	finish: () -> (), -- se redresse, rend son vrai bras
+}
+
+export type SeatAvatars = {
+	-- à appeler à chaque rendu : ne reconstruit que les places qui changent
+	sync: (seats: { SeatInfo }) -> (),
+	-- couleur de peau de l'avatar assis à cette place (pour la main qui pose le domino)
+	skinColor: (position: TableLayout3D.SeatPosition) -> Color3?,
+	-- mon avatar gêne la vue de départ : il n'apparaît que quand on tourne la caméra
+	setMineVisible: (visible: boolean) -> (),
+	-- bras de l'avatar assis à cette place (nil s'il n'y a pas d'avatar R15 prêt)
+	armRig: (position: TableLayout3D.SeatPosition) -> ArmRig?,
+	-- tête et buste de l'avatar (gros plan de la cinématique du coup final)
+	focus: (position: TableLayout3D.SeatPosition) -> (Vector3?, Vector3?),
+	-- force l'affichage de mon avatar (cinématique), quelle que soit la caméra
+	forceMineVisible: (forced: boolean) -> (),
+	destroy: () -> (),
+}
+
+type Entry = {
+	key: string,
+	model: Model,
+	stool: Part,
+	skin: Color3?,
+	fallback: boolean, -- avatar de bot en attendant le personnage du joueur
+}
+
+local SeatAvatars = {}
+
+local STOOL_COLOR = Color3.fromRGB(96, 60, 36)
+local HIP_DEGREES = 90
+local KNEE_DEGREES = -90
+local SHOULDER_DEGREES = 55
+local ELBOW_DEGREES = 35
+local LEAN_DEGREES = 28 -- se penche vers la table pour poser
+local LEAN_SECONDS = 0.25
+local ARM_PARTS = { "RightUpperArm", "RightLowerArm", "RightHand" }
+
+-- Tourne une articulation vers l'avant autour de l'axe X de la pièce parente (R15 et R6).
+local function bend(joint: Instance?, degrees: number)
+	if joint and joint:IsA("Motor6D") then
+		local c0 = joint.C0
+		joint.C0 = CFrame.new(c0.Position) * CFrame.Angles(math.rad(degrees), 0, 0) * c0.Rotation
+	end
+end
+
+local function jointIn(model: Model, partName: string, jointName: string): Instance?
+	local part = model:FindFirstChild(partName)
+	return if part then part:FindFirstChild(jointName) else nil
+end
+
+local function sitPose(model: Model)
+	for _, side in { "Left", "Right" } do
+		-- R15 : l'articulation est dans la pièce enfant
+		bend(jointIn(model, `{side}UpperLeg`, `{side}Hip`), HIP_DEGREES)
+		bend(jointIn(model, `{side}LowerLeg`, `{side}Knee`), KNEE_DEGREES)
+		bend(jointIn(model, `{side}UpperArm`, `{side}Shoulder`), SHOULDER_DEGREES)
+		bend(jointIn(model, `{side}LowerArm`, `{side}Elbow`), ELBOW_DEGREES)
+		-- R6 : dans le torse
+		bend(jointIn(model, "Torso", `{side} Hip`), HIP_DEGREES)
+		bend(jointIn(model, "Torso", `{side} Shoulder`), SHOULDER_DEGREES + ELBOW_DEGREES)
+	end
+end
+
+-- Copie inerte : sans scripts, sans collisions, sans nom au-dessus de la tête.
+local function prepare(source: Model): Model?
+	local wasArchivable = source.Archivable
+	source.Archivable = true
+	local ok, copy = pcall(function(): Model
+		return source:Clone()
+	end)
+	source.Archivable = wasArchivable
+	if not ok or copy == nil then
+		return nil
+	end
+	local humanoid = copy:FindFirstChildOfClass("Humanoid")
+	local root = copy:FindFirstChild("HumanoidRootPart")
+	if humanoid == nil or root == nil or not root:IsA("BasePart") then
+		copy:Destroy()
+		return nil
+	end
+	for _, descendant in copy:GetDescendants() do
+		if descendant:IsA("BaseScript") or descendant:IsA("ForceField") or descendant:IsA("Sound") then
+			descendant:Destroy()
+		elseif descendant:IsA("BasePart") then
+			descendant.Anchored = false
+			descendant.CanCollide = false
+			descendant.CanQuery = false
+			descendant.CanTouch = false
+			descendant.Massless = true
+		end
+	end
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+	humanoid.EvaluateStateMachine = false
+	humanoid.PlatformStand = true
+	root.Anchored = true
+	root.Transparency = 1
+	copy.PrimaryPart = root
+	return copy
+end
+
+-- Boîte englobante verticale d'une pièce tournée (bas et haut, en Y monde).
+local function verticalExtent(part: BasePart): (number, number)
+	local cframe, half = part.CFrame, part.Size / 2
+	local reach = math.abs(cframe.RightVector.Y) * half.X
+		+ math.abs(cframe.UpVector.Y) * half.Y
+		+ math.abs(cframe.LookVector.Y) * half.Z
+	return cframe.Position.Y - reach, cframe.Position.Y + reach
+end
+
+local function skinOf(model: Model): Color3?
+	for _, name in { "RightHand", "RightLowerArm", "Right Arm", "Head" } do
+		local part = model:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			return part.Color
+		end
+	end
+	return nil
+end
+
+local function botSource(seat: number): Model?
+	local folder = ReplicatedStorage:FindFirstChild("BotAvatars")
+	if folder == nil then
+		return nil
+	end
+	local models = folder:GetChildren()
+	if #models == 0 then
+		return nil
+	end
+	table.sort(models, function(a, b)
+		return a.Name < b.Name
+	end)
+	local chosen = models[(seat - 1) % #models + 1]
+	return if chosen:IsA("Model") then chosen else nil
+end
+
+local function playerSource(userId: number): Model?
+	local player = Players:GetPlayerByUserId(userId)
+	local character = if player then player.Character else nil
+	if character and character:FindFirstChildOfClass("Humanoid") and character:FindFirstChild("HumanoidRootPart") then
+		return character
+	end
+	return nil
+end
+
+-- at(x, y, z) : CFrame dans le repère de la table (Board3D) ; floorY : dessus du sol, même repère.
+function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number) -> CFrame, floorY: number): SeatAvatars
+	local folder = Instance.new("Folder")
+	folder.Name = "Avatars"
+	folder.Parent = parent
+	local entries: { [TableLayout3D.SeatPosition]: Entry } = {}
+	local mineVisible = false
+	local alive = true
+
+	local function remove(position: TableLayout3D.SeatPosition)
+		local entry = entries[position]
+		if entry then
+			entry.model:Destroy()
+			entry.stool:Destroy()
+			entries[position] = nil
+		end
+	end
+
+	-- Pose l'avatar à sa place, pieds au sol, puis glisse le tabouret sous lui.
+	local function seat(position: TableLayout3D.SeatPosition, model: Model, stool: Part)
+		local pose = TableLayout3D.seatPose(position)
+		local root = model.PrimaryPart :: BasePart
+		local base = at(pose.x, 0, pose.z) * CFrame.Angles(0, pose.yaw, 0)
+		model:PivotTo(base)
+		-- les articulations se recalculent au pas de simulation suivant
+		RunService.Heartbeat:Wait()
+		if not alive or model.Parent == nil then
+			return
+		end
+		local origin = at(0, 0, 0).Position.Y
+		local lowest, thighBottom = math.huge, math.huge
+		for _, part in model:GetDescendants() do
+			if part:IsA("BasePart") and part ~= root then
+				local bottom = verticalExtent(part)
+				lowest = math.min(lowest, bottom)
+				if string.find(part.Name, "UpperLeg") or string.find(part.Name, " Leg") then
+					thighBottom = math.min(thighBottom, bottom)
+				end
+			end
+		end
+		if lowest == math.huge then
+			return
+		end
+		local shift = (origin + floorY) - lowest
+		model:PivotTo(base + Vector3.new(0, shift, 0))
+		local seatTop = (if thighBottom == math.huge then lowest + 1.6 else thighBottom + shift) - origin
+		local height = math.max(seatTop - floorY, 0.4)
+		stool.Size = Vector3.new(TableLayout3D.SEATS.stoolSize, height, TableLayout3D.SEATS.stoolSize)
+		stool.CFrame = at(pose.x, floorY + height / 2, pose.z) * CFrame.Angles(0, pose.yaw, 0)
+		stool.Transparency = 0
+	end
+
+	local function build(info: SeatInfo)
+		local userId = info.userId
+		local source = if userId then playerSource(userId) else nil
+		local fallback = source == nil
+		if source == nil then
+			source = botSource(info.seat)
+		end
+		local key = if userId then `player:{userId}` else `bot:{info.seat}`
+		if source == nil then
+			return -- avatars des bots pas encore prêts : réessayé au prochain rendu
+		end
+		local model = prepare(source)
+		if model == nil then
+			return
+		end
+		local stool = Instance.new("Part")
+		stool.Name = "Stool"
+		stool.Anchored = true
+		stool.CanCollide = false
+		stool.CanQuery = false
+		stool.CanTouch = false
+		stool.Material = Enum.Material.Wood
+		stool.Color = STOOL_COLOR
+		stool.Transparency = 1 -- montré une fois l'avatar posé
+		stool.Parent = folder
+		sitPose(model)
+		model.Parent = folder -- dans le monde le temps de le poser (articulations calculées)
+		local entry: Entry = {
+			key = key,
+			model = model,
+			stool = stool,
+			skin = skinOf(model),
+			fallback = fallback and userId ~= nil,
+		}
+		entries[info.position] = entry
+		task.spawn(function()
+			seat(info.position, model, stool)
+			if info.position == "bottom" and entries.bottom == entry then
+				-- le mien : caché tant que la caméra est derrière moi
+				model.Parent = if mineVisible then folder else nil
+				stool.Transparency = if mineVisible then 0 else 1
+			end
+		end)
+	end
+
+	local avatars = {} :: SeatAvatars
+
+	function avatars.sync(seats: { SeatInfo })
+		local wanted: { [TableLayout3D.SeatPosition]: SeatInfo } = {}
+		for _, info in seats do
+			wanted[info.position] = info
+		end
+		for position, entry in entries do
+			local info = wanted[position]
+			local key = if info == nil then nil elseif info.userId then `player:{info.userId}` else `bot:{info.seat}`
+			-- personnage du joueur enfin chargé : on remplace l'avatar provisoire
+			local upgrade = entry.fallback and info ~= nil and info.userId ~= nil and playerSource(info.userId) ~= nil
+			if key ~= entry.key or upgrade then
+				remove(position)
+			end
+		end
+		for position, info in wanted do
+			if entries[position] == nil then
+				build(info)
+			end
+		end
+	end
+
+	function avatars.skinColor(position: TableLayout3D.SeatPosition): Color3?
+		local entry = entries[position]
+		return if entry then entry.skin else nil
+	end
+
+	function avatars.setMineVisible(visible: boolean)
+		if visible == mineVisible then
+			return
+		end
+		mineVisible = visible
+		local entry = entries.bottom
+		if entry then
+			entry.model.Parent = if visible then folder else nil
+			entry.stool.Transparency = if visible then 0 else 1
+		end
+	end
+
+	function avatars.armRig(position: TableLayout3D.SeatPosition): ArmRig?
+		local entry = entries[position]
+		if entry == nil then
+			return nil
+		end
+		local model = entry.model
+		local upperTorso = model:FindFirstChild("UpperTorso")
+		local upperArm = model:FindFirstChild("RightUpperArm")
+		local handPart = model:FindFirstChild("RightHand")
+		local lowerArm = model:FindFirstChild("RightLowerArm")
+		local shoulderJoint = if upperArm then upperArm:FindFirstChild("RightShoulder") else nil
+		local waist = if upperTorso then upperTorso:FindFirstChild("Waist") else nil
+		if
+			upperTorso == nil
+			or not upperTorso:IsA("BasePart")
+			or upperArm == nil
+			or not upperArm:IsA("BasePart")
+			or handPart == nil
+			or not handPart:IsA("BasePart")
+			or shoulderJoint == nil
+			or not shoulderJoint:IsA("Motor6D")
+		then
+			return nil -- avatar R6 ou incomplet : la main seule fera l'affaire
+		end
+		local torso: BasePart = upperTorso
+		local hand: BasePart = handPart
+		local joint: Motor6D = shoulderJoint
+		local waistJoint: Motor6D? = if waist and waist:IsA("Motor6D") then waist else nil
+		local restWaist = if waistJoint then waistJoint.C0 else CFrame.new()
+		local lean = Instance.new("NumberValue")
+		local leanConnection: RBXScriptConnection? = nil
+		local saved: { [BasePart]: number } = {}
+
+		local function leanTo(target: number)
+			local current = waistJoint
+			if current == nil then
+				return
+			end
+			if leanConnection == nil then
+				leanConnection = lean.Changed:Connect(function(value: number)
+					current.C0 = CFrame.new(restWaist.Position)
+						* CFrame.Angles(math.rad(value), 0, 0)
+						* restWaist.Rotation
+				end)
+			end
+			TweenService:Create(lean, TweenInfo.new(LEAN_SECONDS, Enum.EasingStyle.Quad), { Value = target }):Play()
+		end
+
+		return {
+			shoulder = function(): Vector3
+				return (torso.CFrame * joint.C0).Position
+			end,
+			hand = function(): Vector3
+				return hand.Position
+			end,
+			sleeve = upperArm.Color,
+			parts = if lowerArm and lowerArm:IsA("BasePart")
+				then { upper = upperArm, lower = lowerArm, hand = hand }
+				else nil,
+			begin = function()
+				for _, name in ARM_PARTS do
+					local part = model:FindFirstChild(name)
+					if part and part:IsA("BasePart") and saved[part] == nil then
+						saved[part] = part.Transparency
+						part.Transparency = 1
+					end
+				end
+				leanTo(-LEAN_DEGREES)
+			end,
+			finish = function()
+				for part, transparency in saved do
+					part.Transparency = transparency
+				end
+				table.clear(saved)
+				leanTo(0)
+			end,
+		}
+	end
+
+	function avatars.focus(position: TableLayout3D.SeatPosition): (Vector3?, Vector3?)
+		local entry = entries[position]
+		if entry == nil then
+			return nil, nil
+		end
+		local head = entry.model:FindFirstChild("Head")
+		local torso = entry.model:FindFirstChild("UpperTorso") or entry.model:FindFirstChild("Torso")
+		return if head and head:IsA("BasePart") then head.Position else nil,
+			if torso and torso:IsA("BasePart") then torso.Position else nil
+	end
+
+	local forced = false
+	function avatars.forceMineVisible(value: boolean)
+		forced = value
+		local entry = entries.bottom
+		if entry then
+			local visible = forced or mineVisible
+			entry.model.Parent = if visible then folder else nil
+			entry.stool.Transparency = if visible then 0 else 1
+		end
+	end
+
+	function avatars.destroy()
+		alive = false
+		for position in entries do
+			remove(position)
+		end
+		folder:Destroy()
+	end
+
+	return avatars
+end
+
+return SeatAvatars

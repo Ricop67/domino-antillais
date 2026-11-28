@@ -2,9 +2,11 @@
 -- Table 2D : nappe madras plein écran, tapis central, chaîne en serpentin, pose animée.
 -- Même interface que Board3D ; TableView choisit l'une ou l'autre selon le réglage d'affichage.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
 local ChainLayout = require(script.Parent.ChainLayout)
+local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
 local ClientSettings = require(script.Parent.ClientSettings)
 local DominoTile = require(script.Parent.DominoTile)
 local EffectsConfig = require(script.Parent.EffectsConfig)
@@ -29,6 +31,7 @@ export type PlacementSource = {
 	seatPosition: GameClient.SeatPosition?, -- siège de l'adversaire qui l'a posé
 	isMine: boolean,
 	power: number, -- force de frappe (0 à 1)
+	jewel: string?, -- bijou porté par l'adversaire qui l'a posé (le mien vient des réglages)
 }
 
 export type BoardOptions = {
@@ -77,7 +80,10 @@ function Board2D.new(playerGui: PlayerGui, content: Frame, options: BoardOptions
 	cloth.BorderSizePixel = 0
 	cloth.Parent = background
 	background.Parent = playerGui
-	MadrasBackground.build(cloth)
+	local madras = MadrasBackground.build(cloth, ClothCatalog.get(settings.get().cloth))
+	local stopClothSync = settings.onChanged(function(values)
+		madras.setCloth(ClothCatalog.get(values.cloth))
+	end)
 
 	-- tapis central : contraste pour les dominos clairs
 	local mat = Instance.new("Frame")
@@ -343,6 +349,7 @@ function Board2D.new(playerGui: PlayerGui, content: Frame, options: BoardOptions
 			entry.flying = false
 			stopTween(entry)
 		end
+		stopClothSync()
 		content.Position = UDim2.new()
 		mat:Destroy()
 		background:Destroy()

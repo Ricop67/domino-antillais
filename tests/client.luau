@@ -8,6 +8,8 @@ local BotAI = require("../src/shared/Bot/BotAI")
 local ChainLayout = require("../src/client/Controllers/ChainLayout")
 local ClientSettings = require("../src/client/Controllers/ClientSettings")
 local EffectsConfig = require("../src/client/Controllers/EffectsConfig")
+local Finisher = require("../src/client/Controllers/Finisher")
+local QuickChat = require("../src/shared/QuickChat")
 local GameClient = require("../src/client/Controllers/GameClient")
 local GameService = require("../src/server/GameService")
 local RulesConfig = require("../src/shared/Rules/RulesConfig")
@@ -643,6 +645,39 @@ test("zone minuscule : pas d'erreur, raccords toujours justes", function()
 	print(`         ({overflow} chaînes sur {#SAMPLES} débordent d'une zone de 300x100)`)
 end)
 
+test("double juste après un virage : en travers, avec de l'air contre le domino du coin", function()
+	local seen = 0
+	for _, sample in SAMPLES do
+		local layout = ChainLayout.layout(sample.chain, sample.anchor, 509, 168)
+		local byIndex: { [number]: any } = {}
+		for _, laid in layout.tiles do
+			byIndex[laid.index] = laid
+		end
+		for index, laid in byIndex do
+			local placed = sample.chain[index]
+			if placed.left == placed.right and index ~= sample.anchor then
+				expect(laid.vertical, true, "double en travers")
+				local step = if index > sample.anchor then -1 else 1
+				local previous = byIndex[index + step]
+				local beforePrevious = byIndex[index + 2 * step]
+				-- coin = domino vertical qui n'est pas un double, à côté d'un domino horizontal
+				local prevPlaced = sample.chain[index + step]
+				local isCorner = previous
+					and previous.vertical
+					and prevPlaced.left ~= prevPlaced.right
+					and index + step ~= sample.anchor
+				if isCorner and beforePrevious then
+					local spaceX = math.abs(laid.x - previous.x) - (laid.width + previous.width) / 2
+					assert(spaceX >= layout.unit * 0.3, `double {index} collé au coin ({spaceX} px)`)
+					seen += 1
+				end
+			end
+		end
+	end
+	assert(seen > 0, "aucun double après un virage dans les échantillons")
+	print(`         ({seen} doubles juste après un virage vérifiés)`)
+end)
+
 test("la chaîne tourne : une chaîne longue occupe plusieurs rangées", function()
 	local sample: ChainSample? = nil
 	for _, candidate in SAMPLES do
@@ -715,6 +750,18 @@ test("config des sons : chaque valeur est vide ou un identifiant valide", functi
 	for name, id in EffectsConfig.SOUND_IDS do
 		assert(id == "" or EffectsConfig.toAssetId(id) ~= nil, `SoundId invalide pour {name} : {id}`)
 	end
+end)
+
+test("tchatche : chaque phrase a une place pour sa voix, sinon le « pop » de la bulle", function()
+	for _, phrase in QuickChat.PHRASES do
+		local id = EffectsConfig.CHAT_VOICE_IDS[phrase.id]
+		assert(id ~= nil, `place de voix manquante pour {phrase.id}`)
+		assert(id == "" or EffectsConfig.toAssetId(id) ~= nil, `voix invalide pour {phrase.id} : {id}`)
+		local expected = if id == "" then "pop" else "voice"
+		expect(EffectsConfig.chatSound(phrase.id), expected, `son de {phrase.id}`)
+	end
+	expect(EffectsConfig.chatSound("inconnue"), "pop", "phrase inconnue")
+	assert(EffectsConfig.SOUND_IDS.chatPop ~= nil, "son chatPop déclaré")
 end)
 
 print("Fin de partie et tutoriel")
@@ -832,11 +879,12 @@ end)
 
 print("Force de frappe")
 
-test("appui court = posé doux, appui long = claquement, borné à 1", function()
+test("appui court = posé doux, appui long = claquement, borné sous la casse de table", function()
 	expect(GameClient.powerFromHold(0), GameClient.TAP_POWER, "toucher")
 	expect(GameClient.powerFromHold(GameClient.QUICK_TAP_SECONDS), GameClient.TAP_POWER, "toucher rapide")
-	expect(GameClient.powerFromHold(GameClient.HOLD_FOR_FULL_POWER), 1, "appui complet")
-	expect(GameClient.powerFromHold(5), 1, "appui très long")
+	expect(GameClient.powerFromHold(GameClient.HOLD_FOR_FULL_POWER), GameClient.HOLD_MAX_POWER, "appui complet")
+	expect(GameClient.powerFromHold(5), GameClient.HOLD_MAX_POWER, "appui très long")
+	assert(GameClient.HOLD_MAX_POWER < GameClient.BREAK_POWER, "un appui long ne casse jamais la table")
 	expect(GameClient.powerFromHold(0 / 0), GameClient.TAP_POWER, "valeur invalide")
 	local previous = 0
 	for step = 0, 20 do
@@ -881,6 +929,109 @@ test("force du dernier domino posé transmise à l'affichage", function()
 	view.lastPower = 0.8
 	h.client.onGameState(view)
 	expect((assert(h.model, "modèle")).lastPlacedPower, 0.8, "force")
+end)
+
+print("Coup final et casse de table")
+
+-- mon tour, un seul domino jouable ; scores donnés
+local function lastTileView(scores: { number }): any
+	local view = makeView({
+		currentSeat = 1,
+		turnEndsAt = 115,
+		hand = { tile(5, 6) },
+		legalMoves = { play(tile(5, 6), "right") },
+		scores = scores,
+	}) :: any
+	view.winsToMatch = 3
+	return view
+end
+
+test("jauge : aller-retour régulier, zone dorée en haut", function()
+	expect(Finisher.value(0), 0, "départ en bas")
+	expect(Finisher.value(Finisher.PERIOD / 2), 1, "en haut à mi-période")
+	expect(Finisher.value(Finisher.PERIOD), 0, "revenu en bas")
+	expect(Finisher.value(-1), 0, "temps négatif")
+	expect(Finisher.value(0 / 0), 0, "NaN")
+	for step = 0, 40 do
+		local value = Finisher.value(step * 0.137)
+		assert(value >= 0 and value <= 1, "entre 0 et 1")
+	end
+	expect(Finisher.isPerfect((Finisher.ZONE_MIN + Finisher.ZONE_MAX) / 2), true, "dans la zone")
+	expect(Finisher.isPerfect(0.5), false, "hors zone")
+end)
+
+test("jauge réussie : seule façon de casser la table ; ratée : gros claquement qui ne casse rien", function()
+	expect(Finisher.BREAK_POWER, GameClient.BREAK_POWER, "même seuil client et jauge")
+	assert(Finisher.powerFor(Finisher.ZONE_MIN) >= GameClient.BREAK_POWER, "réussie : casse")
+	for _, value in { 0, 0.3, 0.79, 0.95, 1 } do
+		assert(Finisher.powerFor(value) < GameClient.BREAK_POWER, `ratée ({value}) : pas de casse`)
+	end
+	assert(GameService.BOT_MAX_POWER < GameClient.BREAK_POWER, "un bot ne casse jamais la table")
+end)
+
+test(
+	"cinématique : impact après gros plan et ralenti, écran de fin encore lisible avant la partie suivante",
+	function()
+		expect(Finisher.BREAK_DELAY, Finisher.CLOSEUP_SECONDS + Finisher.SLAM_SECONDS, "impact")
+		assert(Finisher.BREAK_SECONDS > Finisher.BREAK_DELAY + 1, "on voit la table en morceaux")
+		local remaining = GameService.DEFAULT_SETTINGS.matchEndSeconds - Finisher.BREAK_SECONDS
+		assert(remaining >= 4, `écran de fin visible seulement {remaining} s`)
+		local natural = EffectsConfig.FLY_SECONDS + EffectsConfig.slam(1).slamSeconds
+		assert(math.abs(natural * Finisher.slowMotion(natural) - Finisher.SLAM_SECONDS) < 1e-9, "ralenti exact")
+		assert(Finisher.slowMotion(natural) > 1, "c'est bien un ralenti")
+		expect(Finisher.slowMotion(0), 1, "durée nulle")
+	end
+)
+
+test("coup final : seulement mon dernier domino qui me fait gagner la partie", function()
+	local h = newClientHarness()
+	h.client.onGameState(lastTileView({ 2, 0, 1 }))
+	expect((assert(h.model, "modèle")).finisher, true, "2 manches, dernier domino jouable")
+	h.client.onGameState(lastTileView({ 1, 0, 2 }))
+	expect((assert(h.model, "modèle")).finisher, false, "gagner la manche ne finit pas la partie")
+	local twoTiles = lastTileView({ 2, 0, 0 })
+	twoTiles.yourHand = { tile(5, 6), tile(0, 0) }
+	h.client.onGameState(twoTiles)
+	expect((assert(h.model, "modèle")).finisher, false, "encore deux dominos")
+	local blocked = lastTileView({ 2, 0, 0 })
+	blocked.legalMoves = {}
+	h.client.onGameState(blocked)
+	expect((assert(h.model, "modèle")).finisher, false, "dernier domino pas jouable")
+	local notMine = lastTileView({ 2, 0, 0 })
+	notMine.currentSeat = 2
+	notMine.legalMoves = {}
+	h.client.onGameState(notMine)
+	expect((assert(h.model, "modèle")).finisher, false, "pas mon tour")
+end)
+
+test("casse de table : fin de partie sur un coup final réussi du gagnant, vue par toute la table", function()
+	local function endView(power: number, player: number, winner: number): any
+		local view = makeView({
+			phase = "MatchEnd",
+			yourSeat = 3, -- je regarde, c'est un autre qui casse
+			hand = {},
+			lastAction = { player = player, kind = "play", tileId = tile(5, 6).id, side = "right" },
+			matchResult = { winner = winner, cochons = {}, capot = false },
+			scores = { 3, 1, 1 },
+		}) :: any
+		view.lastPower = power
+		view.winsToMatch = 3
+		return view
+	end
+	local h = newClientHarness()
+	h.client.onGameState(endView(1, 1, 1))
+	local model = assert(h.model, "modèle")
+	expect(model.tableBreak, true, "coup final réussi")
+	expect(model.breakSeat, 1, "cassée par le gagnant")
+	h.client.onGameState(endView(0.85, 1, 1))
+	expect((assert(h.model, "modèle")).tableBreak, false, "jauge ratée")
+	h.client.onGameState(endView(1, 2, 1))
+	expect((assert(h.model, "modèle")).tableBreak, false, "le dernier coup n'est pas celui du gagnant")
+	local playing = endView(1, 1, 1)
+	playing.phase = "Playing"
+	playing.matchResult = nil
+	h.client.onGameState(playing)
+	expect((assert(h.model, "modèle")).tableBreak, false, "partie pas finie")
 end)
 
 test("effets : plus on frappe fort, plus ça secoue, plus c'est fort et rapide", function()

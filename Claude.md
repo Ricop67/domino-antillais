@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d`, `lune run tests/lobby`, `lune run tests/data` et `lune run tests/chat`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d`, `lune run tests/lobby`, `lune run tests/data`, `lune run tests/chat`, `lune run tests/shop`, `lune run tests/jewels` et `lune run tests/studio`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -28,7 +28,9 @@ src/
     GameService.luau   (une table : sièges, tours, timer, bots, déconnexion ; dépendances injectées, testable sous Lune)
     PlayerStats.luau   (stats, pièces, validation des réglages ; pur, testé sous Lune)
     ChatService.luau   (tchatche : phrase connue + anti-spam ; pur, testé sous Lune)
-    Services/  DataService.luau (ProfileStore : chargement, verrou de session, sauvegarde)
+    Services/  DataService.luau (ProfileStore : chargement, verrou de session, sauvegarde, achats en pièces)
+               ShopService.luau (Game Passes Robux : possession vérifiée par le serveur)
+               BotAvatarService.luau (avatars des bots « tontons et tatas », fabriqués au démarrage dans ReplicatedStorage)
     Packages/  ProfileStore.luau (dépendance externe v1.0.3, Apache-2.0, NE PAS MODIFIER ;
                exclue de stylua/selene ; licence dans ProfileStore-LICENSE.txt)
   shared/
@@ -36,32 +38,47 @@ src/
     Bot/       BotAI.luau
     Remotes.luau
     QuickChat.luau     (les 12 phrases créoles prédéfinies : id, texte, sens ; pur)
+    ClothCatalog.luau  (nappes madras : motifs générés par code, prix (gratuit / pièces / Robux), GAME_PASS_IDS ; pur)
+    JewelCatalog.luau  (bijoux en or créoles : récompenses d'exploits débloquées par les stats, jamais vendus ; pur)
   client/
     Main.client.luau
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
                   LobbyClient.luau (salon, testable sous Lune) + LobbyView.luau (menu, code privé),
                   PlayerDataClient.luau (réglages sauvegardés, résumé pièces/victoires ; testable sous Lune),
                   TutorialClient.luau (tutoriel 30 s, testable) + TutorialView.luau,
-                  ChainLayout.luau, TableLayout3D.luau, DeviceProfile.luau, ClientSettings.luau,
+                  ChainLayout.luau, TableLayout3D.luau, CameraOrbit.luau, DeviceProfile.luau, ClientSettings.luau,
                   EffectsConfig.luau (purs, testés sous Lune),
-                  HandAnimator3D.luau (main 3D qui pose et claque le domino),
+                  HandAnimator3D.luau (vraie main et vrai bras de l'avatar, étirés depuis l'épaule, qui posent et claquent le domino),
+                  Finisher.luau (jauge du coup final, seuil de la casse ; pur, testé sous Lune),
+                  TableBreak3D.luau (casse de table : éclair, onde de choc, morceaux, dominos projetés, réparation),
+                  FinisherCinematic.luau (cinématique façon animé du coup final : gros plan, aura, ralenti, impact),
+                  SeatAvatars.luau (vrais avatars assis autour de la table 3D, copies locales),
+                  LakouScene.luau (décor « lakou le soir » : case créole, guirlande, cocotiers, lumière),
                   TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,
                   même interface, choisie par le réglage Affichage), HandUI.luau, DominoTile.luau, MadrasBackground.luau,
                   Effects.luau (sons + secousse + voix de tchatche, SoundIds dans EffectsConfig),
-                  QuickChatWheel.luau (roue de tchatche ; bulles affichées par TableView)
+                  QuickChatWheel.luau (roue de tchatche ; bulles affichées par TableView),
+                  ShopClient.luau (boutique, testable sous Lune) + ShopView.luau (cartes des nappes),
+                  JewelClient.luau (écran Bijoux, testable sous Lune) + JewelView.luau (cartes et avancement)
 tools/
   generate_sounds.py (sons originaux du jeu, synthétisés : python tools/generate_sounds.py)
+  generate_images.py (icône, vignettes, icônes des Game Passes ; motifs lus dans ClothCatalog : python tools/generate_images.py)
 assets/
-  sounds/         (WAV générés, à importer dans Roblox ; identifiants dans EffectsConfig.SOUND_IDS)
+  sounds/         (11 WAV générés dont chatPop et tableBreak, à importer dans Roblox ; identifiants dans EffectsConfig.SOUND_IDS ;
+                   voix de la tchatche reportées : bulle + « pop » en attendant)
+  images/         (PNG générés : icon, thumb_*, pass_<nappe> ; à importer sur create.roblox.com)
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)
   bots.luau       (légalité, anti-triche, tournoi easy / normal / tonton)
   client.luau     (GameClient avec faux serveur + intégration avec GameService)
-  table3d.luau    (chaîne sur le plateau 3D, dominos debout, cadrage caméra, choix 2D/3D)
+  table3d.luau    (chaîne sur le plateau 3D, dominos debout, avatars assis, caméra qui tourne, choix 2D/3D)
   lobby.luau      (salon avec de vraies tables : Jouer, tables privées, quitter, reprise ; client du salon)
   data.luau       (stats, pièces, validation des réglages, réglages sauvegardés côté client)
   chat.luau       (phrases, garde-fou mots interdits, anti-spam, diffusion à la seule table)
+  shop.luau       (prix, achats serveur, nappes possédées, boutique client avec faux serveur)
+  jewels.luau     (déblocage par les stats, bijou porté validé, visible à la table, écran Bijoux)
+  studio.luau     (raccourcis de test Studio : F2 tout débloquer, F3 coup final)
   lib/            (horloge virtuelle, hasard reproductible, chaînes réelles, projection caméra)
 
 ## Conventions Luau
@@ -129,8 +146,19 @@ PRÉDÉFINIES → bulle au-dessus du joueur + son de voix. Phrases propres uniqu
 DEDANS : moteur de règles, bots, une table (madras, claquer, son, tremblement de caméra), bouton « Jouer »
 qui met en partie immédiatement, table privée avec code, déconnexion/reprise, tchatche prédéfinie,
 sauvegarde des stats, interface mobile d'abord (en français), tutoriel de 30 s, fin de partie cochon/capot simple.
-HORS MVP (ne pas coder sauf demande explicite) : casse de table, boutique, pass VIP, classement Elo,
+Boutique de nappes : ajoutée à la demande du propriétaire (cosmétique uniquement : pièces gagnées en jouant
+ou Game Pass Robux ; jamais de pièces vendues, jamais de hasard payant).
+Bijoux en or : ajoutés à la demande du propriétaire. Récompenses d'exploits uniquement (stats sauvegardées),
+portés au poignet de la main 3D et vus par toute la table ; jamais vendus.
+Coup final et casse de table : ajoutés à la demande du propriétaire. Jauge sur le dernier domino qui fait gagner
+la partie ; jauge réussie = la table casse (purement visuel, vu par toute la table, jamais par un bot ni un appui long).
+HORS MVP (ne pas coder sauf demande explicite) : autres pouvoirs spéciaux (prévus après la sortie : exploits + boutique,
+toujours visuels), autres articles de boutique, pass VIP, classement Elo,
 tournois, quêtes, salon élaboré, autres langues, musique dynamique.
+
+## Raccourcis de test (Roblox Studio uniquement)
+F2 = stats de tous les bijoux + 1000 pièces ; F3 = coup final préparé (en partie, après le premier domino).
+Le serveur n'écoute `StudioDebug` que si `RunService:IsStudio()` : inactif sur les vrais serveurs.
 
 ## Façon de travailler
 - Petites étapes : un module à la fois, testé avant de passer au suivant.

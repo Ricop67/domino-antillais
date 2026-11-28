@@ -13,6 +13,8 @@ export type SettingsValues = {
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
 	tutorialSeen: boolean,
+	cloth: string,
+	jewel: string,
 }
 
 export type Stats = {
@@ -28,6 +30,7 @@ export type PublicData = {
 	coins: number,
 	stats: Stats,
 	settings: SettingsValues,
+	ownedCloths: { [string]: boolean }?, -- nappes débloquées (absent sur un vieux serveur)
 	gained: number?,
 }
 
@@ -38,6 +41,8 @@ export type SettingsApi = {
 	setShakeLevel: (level: ShakeLevel) -> (),
 	setSoundEnabled: (enabled: boolean) -> (),
 	setTutorialSeen: (seen: boolean) -> (),
+	setCloth: (clothId: string) -> (),
+	setJewel: (jewelId: string) -> (),
 	onChanged: (callback: (values: SettingsValues) -> ()) -> () -> (),
 }
 
@@ -53,6 +58,8 @@ export type PlayerDataClient = {
 	onPlayerData: (data: PublicData) -> (),
 	getSummary: () -> string,
 	isLoaded: () -> boolean,
+	getOwnedCloths: () -> { [string]: boolean },
+	getStats: () -> Stats?, -- nil avant le chargement
 }
 
 local PlayerDataClient = {}
@@ -115,6 +122,12 @@ function PlayerDataClient.new(deps: Deps): PlayerDataClient
 			settings.setShakeLevel(saved.shakeLevel)
 			settings.setSoundEnabled(saved.soundEnabled)
 			settings.setTutorialSeen(saved.tutorialSeen == true)
+			if typeof(saved.cloth) == "string" then
+				settings.setCloth(saved.cloth)
+			end
+			if typeof(saved.jewel) == "string" then
+				settings.setJewel(saved.jewel)
+			end
 			applying = false
 		end
 		local gained = newData.gained
@@ -126,6 +139,16 @@ function PlayerDataClient.new(deps: Deps): PlayerDataClient
 
 	function client.isLoaded(): boolean
 		return data ~= nil
+	end
+
+	-- Nappes possédées (copie) ; vide avant le chargement.
+	function client.getOwnedCloths(): { [string]: boolean }
+		local owned = if data then data.ownedCloths else nil
+		return if owned then table.clone(owned) else {}
+	end
+
+	function client.getStats(): Stats?
+		return if data then table.clone(data.stats) else nil
 	end
 
 	function client.getSummary(): string

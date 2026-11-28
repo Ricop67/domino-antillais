@@ -136,6 +136,8 @@ export type SeatView = {
 	name: string,
 	handCount: number,
 	score: number,
+	jewel: string?, -- bijou en or porté (public, purement visuel)
+	userId: number?, -- humain : pour afficher son avatar Roblox (public) ; nil pour un bot
 }
 
 -- Ce qu'un client reçoit : SA main uniquement, le reste est public.
@@ -155,6 +157,7 @@ export type ClientView = {
 	legalMoves: { Move }, -- vide si ce n'est pas ton tour
 	lastAction: HistoryEntry?,
 	lastPower: number?, -- force de frappe du dernier domino posé (0 à 1), purement visuelle
+	winsToMatch: number, -- manches pour gagner la partie (coup final côté client)
 	roundNumber: number,
 	roundResult: RoundResult?,
 	matchResult: MatchResult?,
@@ -182,6 +185,8 @@ export type Deps = {
 	onClosed: (() -> ())?,
 	-- false pour une table privée : pas de bots automatiques, le créateur lance la partie (startNow)
 	autoFill: boolean?,
+	-- bijou porté par un humain (userId), validé par DataService ; purement visuel
+	getJewel: ((userId: number) -> string?)?,
 }
 
 export type GameTable = {
@@ -201,6 +206,9 @@ export type GameTable = {
 	forEachHuman: (callback: (player: PlayerHandle, seat: number) -> ()) -> (),
 	-- serveur et tests uniquement : contient toutes les mains
 	getState: () -> TableState?,
+	-- STUDIO UNIQUEMENT (Main.server ne le branche que si RunService:IsStudio()) :
+	-- donne au joueur un seul domino jouable et le score qui fait gagner la partie, et lui passe la main
+	debugFinisher: (userId: number) -> boolean,
 	close: () -> (),
 }
 
@@ -222,7 +230,7 @@ GameService.DEFAULT_SETTINGS = table.freeze({
 	botMaxDelay = 1.6,
 	dealSeconds = 1.5,
 	roundEndSeconds = 4,
-	matchEndSeconds = 8,
+	matchEndSeconds = 11, -- cinématique du coup final (~5 s) puis écran de fin lisible
 	maxRequestsPerSecond = 5,
 } :: Settings)
 
@@ -232,6 +240,7 @@ end
 
 -- Force de frappe : purement visuelle (animation, son, secousse), jamais utilisée par les règles.
 GameService.DEFAULT_POWER = 0.5
+GameService.BOT_MAX_POWER = 0.9
 
 local function clampPower(value: any): number
 	if typeof(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
@@ -251,7 +260,8 @@ local function botPower(hand: { Tile }, move: Move): number
 	if #hand == 1 then
 		power += 0.35
 	end
-	return math.clamp(power, 0, 1)
+	-- jamais la casse de table : elle est réservée au coup final réussi d'un humain
+	return math.clamp(power, 0, GameService.BOT_MAX_POWER)
 end
 
 -- Valide { tileId, side, power? } envoyé par un client. Renvoie nil si mal formé.
@@ -382,6 +392,12 @@ function GameService.new(deps: Deps): GameTable
 				name = seat.name,
 				handCount = if s then #s.hands[i] else 0,
 				score = if s then s.scores[i] else 0,
+				userId = if seat.occupant == "human" then seat.userId else nil,
+				jewel = if seat.occupant == "human"
+						and seat.userId
+						and deps.getJewel
+					then deps.getJewel(seat.userId)
+					else nil,
 			})
 		end
 
@@ -423,6 +439,7 @@ function GameService.new(deps: Deps): GameTable
 			legalMoves = legalMoves,
 			lastAction = lastAction,
 			lastPower = if lastAction and lastAction.kind == "play" then lastPower else nil,
+			winsToMatch = deps.config.winsToMatch,
 			roundNumber = if s then s.roundNumber else 0,
 			roundResult = if s and s.roundResult then table.clone(s.roundResult) else nil,
 			matchResult = if s and s.matchResult then table.clone(s.matchResult) else nil,
@@ -786,6 +803,63 @@ function GameService.new(deps: Deps): GameTable
 
 	function gameTable.getState(): TableState?
 		return state
+	end
+
+	function gameTable.debugFinisher(userId: number): boolean
+		local index = seatOf(userId)
+		local s = state
+		if index == nil or s == nil or phase ~= "Playing" or not isHumanControlled(index) then
+			return false
+		end
+		local leftEnd, rightEnd = s.leftEnd, s.rightEnd
+		if leftEnd == nil or rightEnd == nil then
+			return false -- attendre le premier domino (règles d'ouverture)
+		end
+		local function fits(tile: Tile): boolean
+			return tile.a == leftEnd or tile.b == leftEnd or tile.a == rightEnd or tile.b == rightEnd
+		end
+		-- un domino de sa main qui va, sinon un des dominos jamais distribués
+		local chosen: Tile? = nil
+		for _, tile in s.hands[index] do
+			if fits(tile) then
+				chosen = tile
+				break
+			end
+		end
+		if chosen == nil then
+			local used: { [number]: boolean } = {}
+			for _, hand in s.hands do
+				for _, tile in hand do
+					used[tile.id] = true
+				end
+			end
+			for _, placed in s.chain do
+				used[placed.tileId] = true
+			end
+			for _, tile in deps.deck do
+				if not used[tile.id] and fits(tile) then
+					chosen = tile
+					break
+				end
+			end
+		end
+		if chosen == nil then
+			return false
+		end
+		local hands = table.clone(s.hands)
+		hands[index] = { { id = chosen.id, a = chosen.a, b = chosen.b } }
+		local scores = table.clone(s.scores)
+		scores[index] = math.max(0, deps.config.winsToMatch - 1)
+		local newState = table.clone(s)
+		newState.hands = hands
+		newState.scores = scores
+		newState.currentPlayer = index
+		newState.consecutivePasses = 0
+		state = newState
+		lastPower = nil
+		clearTimer("turn")
+		beginTurn()
+		return true
 	end
 
 	function gameTable.startNow(): boolean

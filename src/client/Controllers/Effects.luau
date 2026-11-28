@@ -18,6 +18,8 @@ export type Effects = {
 	onChat: (phraseId: string, isMine: boolean) -> (),
 	-- applique le décalage de secousse en pixels (interface en 2D, caméra en 3D)
 	setShakeApplier: (apply: (dx: number, dy: number) -> ()) -> (),
+	-- coup final réussi : la table casse (son et très grosse secousse)
+	onTableBreak: (isMine: boolean) -> (),
 }
 
 local Effects = {}
@@ -86,7 +88,8 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 	end
 
 	-- Secousse amortie de l'interface (désactivée avec les animations ou au niveau "off").
-	local function shake(scale: number)
+	local function shake(scale: number, seconds: number?)
+		local duration = seconds or EffectsConfig.SHAKE_SECONDS
 		local values = settings.get()
 		local amplitude: number = (EffectsConfig.SHAKE_PIXELS[values.shakeLevel] or 0) * scale
 		local apply = applyShake
@@ -97,11 +100,11 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		local elapsed = 0
 		shakeConnection = RunService.RenderStepped:Connect(function(deltaTime: number)
 			elapsed += deltaTime
-			if elapsed >= EffectsConfig.SHAKE_SECONDS then
+			if elapsed >= duration then
 				stopShake()
 				return
 			end
-			local strength = amplitude * (1 - elapsed / EffectsConfig.SHAKE_SECONDS)
+			local strength = amplitude * (1 - elapsed / duration)
 			apply(random:NextNumber(-1, 1) * strength, random:NextNumber(-1, 1) * strength)
 		end)
 	end
@@ -150,12 +153,18 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		end,
 		onChat = function(phraseId: string, _isMine: boolean)
 			local voice = voices[phraseId]
-			if voice and settings.get().soundEnabled then
+			if EffectsConfig.chatSound(phraseId) == "pop" or not voice then
+				play("chatPop")
+			elseif settings.get().soundEnabled then
 				voice:Play()
 			end
 		end,
 		setShakeApplier = function(apply: (dx: number, dy: number) -> ())
 			applyShake = apply
+		end,
+		onTableBreak = function(_isMine: boolean)
+			play("tableBreak")
+			shake(EffectsConfig.BREAK_SHAKE_SCALE, EffectsConfig.BREAK_SHAKE_SECONDS)
 		end,
 	}
 end

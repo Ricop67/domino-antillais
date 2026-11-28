@@ -1,6 +1,6 @@
 --!strict
 -- Réglages du joueur (affichage, effets, secousse, sons). Aucun require ni API Roblox (testé sous Lune).
--- TODO (étape sauvegarde) : conserver ces choix avec DataService.
+-- Sauvegardés par PlayerDataClient (DataService côté serveur).
 
 export type ShakeLevel = "strong" | "soft" | "off"
 
@@ -13,6 +13,8 @@ export type Values = {
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
 	tutorialSeen: boolean, -- tutoriel de 30 s déjà vu (sauvegardé avec les réglages)
+	cloth: string, -- nappe madras choisie (identifiant de shared/ClothCatalog)
+	jewel: string, -- bijou en or porté (identifiant de shared/JewelCatalog, "" = aucun)
 }
 
 export type Settings = {
@@ -23,6 +25,8 @@ export type Settings = {
 	setShakeLevel: (level: ShakeLevel) -> (),
 	setSoundEnabled: (enabled: boolean) -> (),
 	setTutorialSeen: (seen: boolean) -> (),
+	setCloth: (clothId: string) -> (),
+	setJewel: (jewelId: string) -> (),
 	-- renvoie une fonction pour se désabonner
 	onChanged: (callback: (values: Values) -> ()) -> () -> (),
 }
@@ -36,6 +40,8 @@ ClientSettings.DEFAULTS = table.freeze({
 	shakeLevel = "soft",
 	soundEnabled = true,
 	tutorialSeen = false,
+	cloth = "klasik", -- ClothCatalog.DEFAULT_ID (vérifié par les tests)
+	jewel = "", -- JewelCatalog.NONE
 } :: Values)
 
 local SHAKE_CYCLE: { ShakeLevel } = { "strong", "soft", "off" }
@@ -55,6 +61,8 @@ function ClientSettings.new(initial: Values?): Settings
 		shakeLevel = base.shakeLevel,
 		soundEnabled = base.soundEnabled,
 		tutorialSeen = base.tutorialSeen,
+		cloth = base.cloth,
+		jewel = base.jewel,
 	}
 	local listeners: { (values: Values) -> () } = {}
 
@@ -104,6 +112,18 @@ function ClientSettings.new(initial: Values?): Settings
 		setTutorialSeen = function(seen: boolean)
 			if values.tutorialSeen ~= seen then
 				values.tutorialSeen = seen
+				changed()
+			end
+		end,
+		setCloth = function(clothId: string)
+			if values.cloth ~= clothId then
+				values.cloth = clothId
+				changed()
+			end
+		end,
+		setJewel = function(jewelId: string)
+			if values.jewel ~= jewelId then
+				values.jewel = jewelId
 				changed()
 			end
 		end,

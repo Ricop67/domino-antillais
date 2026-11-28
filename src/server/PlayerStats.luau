@@ -13,6 +13,8 @@ export type SavedSettings = {
 	shakeLevel: ShakeLevel,
 	soundEnabled: boolean,
 	tutorialSeen: boolean,
+	cloth: string, -- nappe madras (identifiant de shared/ClothCatalog)
+	jewel: string, -- bijou en or porté (identifiant de shared/JewelCatalog, "" = aucun)
 }
 
 export type Stats = {
@@ -28,7 +30,16 @@ export type ProfileData = {
 	coins: number,
 	stats: Stats,
 	settings: SavedSettings,
+	ownedCloths: { [string]: boolean }, -- nappes débloquées (boutique)
 }
+
+-- Ce qu'il faut savoir d'une nappe pour l'acheter (copie de ClothCatalog.Cloth, require impossible ici).
+export type ShopItem = {
+	id: string,
+	price: { kind: string, amount: number, gamePassId: number },
+}
+
+export type BuyResult = "ok" | "unknown" | "owned" | "notForCoins" | "tooPoor"
 
 -- Résultat d'une partie pour un joueur.
 export type MatchInfo = {
@@ -51,10 +62,14 @@ export type PublicData = {
 	coins: number,
 	stats: Stats,
 	settings: SavedSettings,
+	ownedCloths: { [string]: boolean },
 	gained: number?, -- pièces gagnées à la dernière partie
 }
 
 local PlayerStats = {}
+
+-- Nappe des nouveaux joueurs (= ClothCatalog.DEFAULT_ID, vérifié par les tests).
+PlayerStats.DEFAULT_CLOTH = "klasik"
 
 -- Pièces gagnées en jouant (jamais misées).
 PlayerStats.REWARDS = table.freeze({
@@ -83,8 +98,53 @@ function PlayerStats.template(): ProfileData
 			shakeLevel = "soft",
 			soundEnabled = true,
 			tutorialSeen = false,
+			cloth = PlayerStats.DEFAULT_CLOTH,
+			jewel = "",
 		},
+		ownedCloths = { [PlayerStats.DEFAULT_CLOTH] = true },
 	}
+end
+
+-- Achat d'une nappe avec les pièces gagnées en jouant. item = nil si la nappe n'existe pas.
+function PlayerStats.buyWithCoins(data: ProfileData, item: ShopItem?): BuyResult
+	if item == nil then
+		return "unknown"
+	end
+	if data.ownedCloths[item.id] then
+		return "owned"
+	end
+	local price = item.price
+	if price.kind ~= "coins" or price.amount <= 0 then
+		return "notForCoins"
+	end
+	if data.coins < price.amount then
+		return "tooPoor"
+	end
+	data.coins -= price.amount
+	data.ownedCloths[item.id] = true
+	return "ok"
+end
+
+-- Nappe donnée sans paiement en pièces (Game Pass acheté en Robux, vérifié par le serveur).
+-- Renvoie true si elle vient d'être ajoutée.
+function PlayerStats.grantCloth(data: ProfileData, clothId: string): boolean
+	if data.ownedCloths[clothId] then
+		return false
+	end
+	data.ownedCloths[clothId] = true
+	return true
+end
+
+-- STUDIO UNIQUEMENT (DataService.debugBoost) : stats montées jusqu'aux objectifs donnés
+-- (stat -> valeur minimale, ex. tous les bijoux) et pièces ajoutées, pour tester sans jouer des heures.
+function PlayerStats.studioBoost(data: ProfileData, goals: { [string]: number }, coins: number)
+	local stats = data.stats :: any
+	for key, goal in goals do
+		if typeof(stats[key]) == "number" then
+			stats[key] = math.max(stats[key], goal)
+		end
+	end
+	data.coins += coins
 end
 
 -- Résultat par joueur humain encore assis (siège -> userId), scores = manches gagnées par siège.
@@ -135,7 +195,13 @@ local VIEW_MODES: { [string]: boolean } = { ["3d"] = true, ["2d"] = true }
 local SHAKE_LEVELS: { [string]: boolean } = { strong = true, soft = true, off = true }
 
 -- Réglages envoyés par le client : non fiables. Renvoie nil si quoi que ce soit est invalide.
-function PlayerStats.validateSettings(payload: any): SavedSettings?
+-- allowedCloths : nappes que le joueur possède (ProfileData.ownedCloths) ; une autre nappe est refusée.
+-- allowedJewels : bijoux débloqués (JewelCatalog.unlockedSet) ; "" (aucun bijou) est toujours permis.
+function PlayerStats.validateSettings(
+	payload: any,
+	allowedCloths: { [string]: any },
+	allowedJewels: { [string]: any }?
+): SavedSettings?
 	if typeof(payload) ~= "table" then
 		return nil
 	end
@@ -145,10 +211,21 @@ function PlayerStats.validateSettings(payload: any): SavedSettings?
 	local shakeLevel = rawget(payload, "shakeLevel")
 	local soundEnabled = rawget(payload, "soundEnabled")
 	local tutorialSeen = rawget(payload, "tutorialSeen")
+	local cloth = rawget(payload, "cloth")
+	local jewel = rawget(payload, "jewel")
+	if jewel == nil then
+		jewel = "" -- client sans bijou
+	end
+	if typeof(jewel) ~= "string" or (jewel ~= "" and not (allowedJewels and allowedJewels[jewel])) then
+		return nil
+	end
 	if typeof(viewMode) ~= "string" or not VIEW_MODES[viewMode] then
 		return nil
 	end
 	if typeof(shakeLevel) ~= "string" or not SHAKE_LEVELS[shakeLevel] then
+		return nil
+	end
+	if typeof(cloth) ~= "string" or not allowedCloths[cloth] then
 		return nil
 	end
 	if
@@ -166,6 +243,8 @@ function PlayerStats.validateSettings(payload: any): SavedSettings?
 		shakeLevel = shakeLevel,
 		soundEnabled = soundEnabled,
 		tutorialSeen = tutorialSeen,
+		cloth = cloth,
+		jewel = jewel,
 	}
 end
 
@@ -175,6 +254,7 @@ function PlayerStats.publicView(data: ProfileData, gained: number?): PublicData
 		coins = data.coins,
 		stats = table.clone(data.stats),
 		settings = table.clone(data.settings),
+		ownedCloths = table.clone(data.ownedCloths),
 		gained = gained,
 	}
 end

@@ -1,9 +1,11 @@
 --!strict
 -- Tests de la mise en page 3D sous Lune : lune run tests/table3d
--- Chaîne sur le plateau (studs), dominos debout des adversaires, cadrage caméra, choix 2D/3D.
+-- Chaîne sur le plateau (studs), dominos debout des adversaires, avatars assis, cadrage caméra,
+-- caméra qu'on fait tourner, choix 2D/3D.
 
 local process = require("@lune/process")
 local ChainLayout = require("../src/client/Controllers/ChainLayout")
+local CameraOrbit = require("../src/client/Controllers/CameraOrbit")
 local ClientSettings = require("../src/client/Controllers/ClientSettings")
 local DeviceProfile = require("../src/client/Controllers/DeviceProfile")
 local TableLayout3D = require("../src/client/Controllers/TableLayout3D")
@@ -216,7 +218,10 @@ end)
 test("cadrage paysage : table entière visible, zone de jeu entre les panneaux et au-dessus de ma main", function()
 	-- interface 2D : barre d'état en haut (~9 %), panneaux sur les côtés (15 %), main en bas (à partir de 69 %)
 	for _, aspect in ASPECTS do
-		local woodLeft, woodRight, woodTop, _ = screenBox(aspect, TABLE.width, TABLE.depth)
+		-- table entière = bois + nappe qui dépasse
+		local outerWidth = TABLE.width + 2 * TABLE.clothOverhang
+		local outerDepth = TABLE.depth + 2 * TABLE.clothOverhang
+		local woodLeft, woodRight, woodTop, _ = screenBox(aspect, outerWidth, outerDepth)
 		local _, _, _, clothBottom = screenBox(aspect, TABLE.clothWidth, TABLE.clothDepth)
 		local playLeft, playRight, playTop, playBottom = screenBox(aspect, TABLE.playWidth, TABLE.playDepth)
 		local label = string.format("format %.2f", aspect)
@@ -227,6 +232,108 @@ test("cadrage paysage : table entière visible, zone de jeu entre les panneaux e
 		assert(playRight - playLeft >= 0.45, `{label} : zone de jeu trop petite ({playRight - playLeft})`)
 		assert(playTop >= 0.12 and playBottom <= 0.68, `{label} : zone de jeu mal placée`)
 	end
+end)
+
+test("avatars assis : hors de la table, chacun devant son bord, tournés vers le centre", function()
+	for _, position in { "bottom", "left", "top", "right" } :: { TableLayout3D.SeatPosition } do
+		local pose = TableLayout3D.seatPose(position)
+		local outside = math.abs(pose.x) > TABLE.width / 2 or math.abs(pose.z) > TABLE.depth / 2
+		assert(outside, `{position} : en dehors du plateau`)
+		-- un modèle sans rotation regarde vers -Z ; après rotation de yaw autour de Y :
+		local lookX, lookZ = -math.sin(pose.yaw), -math.cos(pose.yaw)
+		local toCenterX, toCenterZ = -pose.x, -pose.z
+		local length = math.sqrt(toCenterX ^ 2 + toCenterZ ^ 2)
+		near(lookX, toCenterX / length, `{position} : regarde le centre (x)`)
+		near(lookZ, toCenterZ / length, `{position} : regarde le centre (z)`)
+		local anchorX, anchorZ = TableLayout3D.seatAnchor(position)
+		assert(anchorX * pose.x >= 0 and anchorZ * pose.z >= 0, `{position} : du côté de son bord`)
+	end
+end)
+
+test("table à hauteur d'avatar assis (plateau entre 2,5 et 3,3 studs du sol)", function()
+	local height = TABLE.thickness + TABLE.legHeight
+	assert(height >= 2.5 and height <= 3.3, `hauteur {height}`)
+	assert(TABLE.clothDrop < height * 0.4, "la nappe ne cache pas les genoux")
+end)
+
+print("Caméra qui tourne")
+
+test("sans geste : exactement la caméra de départ", function()
+	local plan = TableLayout3D.camera(16 / 9, FOV)
+	local same = TableLayout3D.orbit(plan, 0, 0)
+	for _, axis in { "x", "y", "z" } do
+		near((same.eye :: any)[axis], (plan.eye :: any)[axis], `œil {axis}`)
+		near((same.target :: any)[axis], (plan.target :: any)[axis], `cible {axis}`)
+	end
+end)
+
+test("demi-tour : la caméra passe de l'autre côté et vise le centre de la table", function()
+	local plan = TableLayout3D.camera(16 / 9, FOV)
+	local turned = TableLayout3D.orbit(plan, math.pi, 0)
+	assert(turned.eye.z < -TABLE.depth / 2, "derrière le joueur d'en face")
+	near(turned.target.x, 0, "cible au centre (x)")
+	near(turned.target.z, 0, "cible au centre (z)")
+	near(turned.eye.y, plan.eye.y, "même hauteur")
+	local quarter = TableLayout3D.orbit(plan, math.pi / 2, 0)
+	assert(math.abs(quarter.eye.x) > 2 * math.abs(quarter.eye.z), "quart de tour : sur un côté")
+end)
+
+test("inclinaison bornée : jamais sous la table, jamais à la verticale", function()
+	local plan = TableLayout3D.camera(16 / 9, FOV)
+	for _, pitch in { -3, -1, 1, 3 } do
+		local view = TableLayout3D.orbit(plan, 0.7, pitch)
+		local dx, dy, dz = view.eye.x - view.target.x, view.eye.y - view.target.y, view.eye.z - view.target.z
+		local tilt = math.atan2(dy, math.sqrt(dx * dx + dz * dz))
+		assert(dy > 0, "au-dessus de la cible")
+		assert(tilt <= TableLayout3D.ORBIT.maxTilt + 0.05, `trop à la verticale ({math.deg(tilt)}°)`)
+	end
+end)
+
+test("glisser fait tourner, sensibilité égale sur tous les écrans, inclinaison bornée", function()
+	local small, big = CameraOrbit.new(), CameraOrbit.new()
+	small.drag(100, 0, 400)
+	big.drag(200, 0, 800)
+	near(small.getYaw(), big.getYaw(), "même angle pour le même geste relatif")
+	assert(small.getYaw() < 0, "doigt vers la droite : la caméra part vers la gauche")
+	local orbit = CameraOrbit.new()
+	orbit.drag(0, 100000, 500)
+	near(orbit.getPitch(), CameraOrbit.MAX_PITCH, "plafond")
+	orbit.drag(0, -100000, 500)
+	near(orbit.getPitch(), CameraOrbit.MIN_PITCH, "plancher")
+	orbit.drag(1, 1, 0)
+	near(orbit.getPitch(), CameraOrbit.MIN_PITCH, "écran de taille nulle ignoré")
+end)
+
+test("tour complet : l'angle reste entre -pi et pi, le retour prend le chemin court", function()
+	local orbit = CameraOrbit.new()
+	for _ = 1, 50 do
+		orbit.drag(-60, 0, 400)
+	end
+	assert(math.abs(orbit.getYaw()) <= math.pi + EPSILON, `angle {orbit.getYaw()}`)
+	local before = math.abs(orbit.getYaw())
+	orbit.recenter()
+	orbit.step(0.05)
+	assert(math.abs(orbit.getYaw()) < before, "se rapproche")
+end)
+
+test("retour à sa place : en douceur, puis exactement à zéro ; un geste l'interrompt", function()
+	local orbit = CameraOrbit.new()
+	orbit.drag(150, 40, 500)
+	orbit.step(1)
+	assert(not orbit.isHome(), "sans demande, la caméra reste où on l'a mise")
+	orbit.recenter()
+	orbit.step(1 / 60)
+	assert(not orbit.isHome(), "pas d'un coup")
+	orbit.drag(10, 0, 500)
+	orbit.step(5)
+	assert(not orbit.isHome(), "un nouveau geste annule le retour")
+	orbit.recenter()
+	for _ = 1, 120 do
+		orbit.step(1 / 60)
+	end
+	expect(orbit.isHome(), true, "revenue en 2 s")
+	expect(orbit.getYaw(), 0, "yaw exact")
+	expect(orbit.getPitch(), 0, "pitch exact")
 end)
 
 print("Choix 2D / 3D")

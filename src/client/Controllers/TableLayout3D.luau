@@ -70,18 +70,39 @@ export type CameraPlan = {
 	target: Vec3,
 }
 
+export type SeatPose = {
+	x: number, -- centre du bassin de l'avatar
+	z: number,
+	yaw: number, -- radians autour de Y : l'avatar regarde le centre de la table
+}
+
 local TableLayout3D = {}
 
 -- Dimensions (studs). Le plateau de jeu est la zone de la chaîne, à l'intérieur de la nappe.
 TableLayout3D.TABLE = table.freeze({
 	width = 14, -- bois, de gauche à droite
 	depth = 7.6, -- bois, du fond vers moi
-	clothWidth = 13.2,
+	clothWidth = 13.2, -- partie plate de la nappe où partent les dominos des joueurs
 	clothDepth = 6.8,
+	clothOverhang = 0.08, -- la nappe dépasse un peu du bois
+	clothDrop = 0.75, -- puis retombe sur les quatre côtés (au-dessus des genoux des avatars assis)
 	playWidth = 10.6, -- zone de la chaîne
 	playDepth = 4.8,
 	thickness = 0.6,
-	legHeight = 3.2,
+	legHeight = 2.3, -- plateau à environ 2,9 studs du sol : hauteur d'une table pour un avatar R15 assis
+})
+
+-- Caméra qu'on fait tourner du doigt (radians).
+TableLayout3D.ORBIT = table.freeze({
+	recenterYaw = math.rad(40), -- au-delà, on vise le centre de la table
+	minTilt = math.rad(22), -- assez bas pour voir les visages
+	maxTilt = math.rad(80), -- presque vu de dessus
+})
+
+-- Avatars assis autour de la table (vrais avatars Roblox, ou avatars des bots).
+TableLayout3D.SEATS = table.freeze({
+	distance = 1.25, -- du bord du bois au centre du bassin de l'avatar
+	stoolSize = 1.3, -- tabouret en bois
 })
 
 TableLayout3D.PIXELS_PER_STUD = 100
@@ -171,6 +192,47 @@ function TableLayout3D.seatRow(position: SeatPosition, count: number): { Standin
 		})
 	end
 	return tiles
+end
+
+-- Place d'un avatar assis devant son bord de table, tourné vers le centre.
+-- yaw : rotation de CFrame.Angles(0, yaw, 0) ; un modèle Roblox regarde vers -Z sans rotation.
+function TableLayout3D.seatPose(position: SeatPosition): SeatPose
+	local table3d = TableLayout3D.TABLE
+	local distance = TableLayout3D.SEATS.distance
+	if position == "top" then
+		return { x = 0, z = -table3d.depth / 2 - distance, yaw = math.pi }
+	elseif position == "left" then
+		return { x = -table3d.width / 2 - distance, z = 0, yaw = -math.pi / 2 }
+	elseif position == "right" then
+		return { x = table3d.width / 2 + distance, z = 0, yaw = math.pi / 2 }
+	end
+	return { x = 0, z = table3d.depth / 2 + distance, yaw = 0 }
+end
+
+-- Caméra tournée autour de la table : yaw (radians) autour de l'axe vertical du centre de la table,
+-- pitch (radians) ajouté à l'inclinaison de départ. yaw = pitch = 0 : exactement le plan de départ.
+-- La cible glisse vers le centre de la table quand on tourne (sinon on viserait toujours mon bord).
+function TableLayout3D.orbit(plan: CameraPlan, yaw: number, pitch: number): CameraPlan
+	local start = plan.target
+	local turn = math.min(1, math.abs(yaw) / TableLayout3D.ORBIT.recenterYaw)
+	local target: Vec3 = { x = start.x * (1 - turn), y = start.y, z = start.z * (1 - turn) }
+
+	-- position de l'œil autour du centre de la table (pivot), en coordonnées polaires
+	local dx, dy, dz = plan.eye.x, plan.eye.y - start.y, plan.eye.z
+	local horizontal = math.sqrt(dx * dx + dz * dz)
+	local distance = math.sqrt(horizontal * horizontal + dy * dy)
+	local tilt =
+		math.clamp(math.atan2(dy, horizontal) + pitch, TableLayout3D.ORBIT.minTilt, TableLayout3D.ORBIT.maxTilt)
+	local heading = math.atan2(dx, dz) + yaw
+	local flat = math.cos(tilt) * distance
+	return {
+		eye = {
+			x = math.sin(heading) * flat,
+			y = start.y + math.sin(tilt) * distance,
+			z = math.cos(heading) * flat,
+		},
+		target = target,
+	}
 end
 
 -- Caméra derrière mon siège, inclinée vers la table, recadrée selon l'écran.
