@@ -18,8 +18,10 @@ export type Effects = {
 	onChat: (phraseId: string, isMine: boolean) -> (),
 	-- applique le décalage de secousse en pixels (interface en 2D, caméra en 3D)
 	setShakeApplier: (apply: (dx: number, dy: number) -> ()) -> (),
-	-- coup final réussi : la table casse (son et très grosse secousse)
-	onTableBreak: (isMine: boolean) -> (),
+	-- coup final réussi : la table casse (très grosse secousse ; son si aucune bande-son ne joue)
+	onTableBreak: (isMine: boolean, withSound: boolean) -> (),
+	-- bande-son d'un coup final (« <id>_long » ou « <id>_short »)
+	playFinisher: (name: string) -> (),
 }
 
 local Effects = {}
@@ -41,6 +43,21 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 			sounds[name] = sound
 		elseif id ~= "" then
 			warn(`[Domino] SoundId ignoré pour « {name} » : {id}`)
+		end
+	end
+
+	local finisherSounds: { [string]: Sound } = {}
+	for name, id in EffectsConfig.FINISHER_SOUND_IDS do
+		local assetId = EffectsConfig.toAssetId(id)
+		if assetId then
+			local sound = Instance.new("Sound")
+			sound.Name = `Finisher_{name}`
+			sound.SoundId = assetId
+			sound.Volume = EffectsConfig.SOUND_VOLUME
+			sound.Parent = folder
+			finisherSounds[name] = sound
+		elseif id ~= "" then
+			warn(`[Domino] Bande-son ignorée pour « {name} » : {id}`)
 		end
 	end
 
@@ -162,9 +179,17 @@ function Effects.new(settings: ClientSettings.Settings): Effects
 		setShakeApplier = function(apply: (dx: number, dy: number) -> ())
 			applyShake = apply
 		end,
-		onTableBreak = function(_isMine: boolean)
-			play("tableBreak")
+		onTableBreak = function(_isMine: boolean, withSound: boolean)
+			if withSound then
+				play("tableBreak")
+			end
 			shake(EffectsConfig.BREAK_SHAKE_SCALE, EffectsConfig.BREAK_SHAKE_SECONDS)
+		end,
+		playFinisher = function(name: string)
+			local sound = finisherSounds[name]
+			if sound and settings.get().soundEnabled then
+				sound:Play()
+			end
 		end,
 	}
 end

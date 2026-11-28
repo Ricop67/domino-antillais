@@ -7,6 +7,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage.Shared
 local BotAI = require(Shared.Bot.BotAI)
+local FinisherCatalog = require(Shared.FinisherCatalog)
 local QuickChat = require(Shared.QuickChat)
 local Remotes = require(Shared.Remotes)
 local RulesConfig = require(Shared.Rules.RulesConfig)
@@ -46,6 +47,27 @@ end
 local config = RulesConfig.get()
 local deck = TileDefs.createDeck(config.maxPip)
 
+-- Coups finals : version longue si quelqu'un à la table le voit pour la 1re fois sur ce serveur.
+local HIT_STOP_MARGIN = 0.6 -- arrêts sur image et chargement
+local seenFinishers: { [number]: { [string]: boolean } } = {}
+local function finisherPlan(finisherId: string?, viewers: { number }): (string, number)
+	local entry = FinisherCatalog.get(finisherId)
+	local long = false
+	for _, userId in viewers do
+		local seen = seenFinishers[userId]
+		if seen == nil then
+			seen = {}
+			seenFinishers[userId] = seen
+		end
+		if not seen[entry.id] then
+			long = true
+			seen[entry.id] = true
+		end
+	end
+	local timing = if long then entry.long else entry.short
+	return if long then "long" else "short", timing.seconds + HIT_STOP_MARGIN
+end
+
 local lobby = Lobby.new({
 	createTable = function(options: Lobby.TableOptions): Lobby.GameTableApi
 		return GameService.new({
@@ -65,6 +87,8 @@ local lobby = Lobby.new({
 			onMatchEnd = DataService.recordMatch,
 			autoFill = not options.isPrivate,
 			getJewel = DataService.getJewel,
+			getFinisher = DataService.getFinisher,
+			finisherPlan = finisherPlan,
 		})
 	end,
 	send = function(player: Player, state: Lobby.LobbyState)
@@ -129,6 +153,17 @@ if RunService:IsStudio() then
 	end)
 end
 
+-- Sacs madras : ouverture gratuite, tirage au serveur, résultat renvoyé au seul joueur.
+Remotes.PackRequest.OnServerEvent:Connect(function(player: Player, payload: any)
+	if payload ~= nil then
+		return
+	end
+	local rewards = DataService.openPack(player)
+	if rewards then
+		Remotes.PackResult:FireClient(player, { rewards = rewards })
+	end
+end)
+
 Remotes.SaveSettings.OnServerEvent:Connect(function(player: Player, payload: any)
 	DataService.saveSettings(player, payload)
 end)
@@ -159,6 +194,7 @@ end
 Players.PlayerAdded:Connect(onPlayerAdded)
 Players.PlayerRemoving:Connect(function(player: Player)
 	lobby.playerLeft(player.UserId)
+	seenFinishers[player.UserId] = nil
 	chat.forget(player.UserId)
 end)
 for _, player in Players:GetPlayers() do

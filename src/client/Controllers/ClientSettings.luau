@@ -15,6 +15,7 @@ export type Values = {
 	tutorialSeen: boolean, -- tutoriel de 30 s déjà vu (sauvegardé avec les réglages)
 	cloth: string, -- nappe madras choisie (identifiant de shared/ClothCatalog)
 	jewel: string, -- bijou en or porté (identifiant de shared/JewelCatalog, "" = aucun)
+	finisher: string, -- coup final choisi (identifiant de shared/FinisherCatalog)
 }
 
 export type Settings = {
@@ -27,6 +28,7 @@ export type Settings = {
 	setTutorialSeen: (seen: boolean) -> (),
 	setCloth: (clothId: string) -> (),
 	setJewel: (jewelId: string) -> (),
+	setFinisher: (finisherId: string) -> (),
 	-- renvoie une fonction pour se désabonner
 	onChanged: (callback: (values: Values) -> ()) -> () -> (),
 }
@@ -42,6 +44,7 @@ ClientSettings.DEFAULTS = table.freeze({
 	tutorialSeen = false,
 	cloth = "klasik", -- ClothCatalog.DEFAULT_ID (vérifié par les tests)
 	jewel = "", -- JewelCatalog.NONE
+	finisher = "kout_tonne", -- FinisherCatalog.DEFAULT_ID (vérifié par les tests)
 } :: Values)
 
 local SHAKE_CYCLE: { ShakeLevel } = { "strong", "soft", "off" }
@@ -63,6 +66,7 @@ function ClientSettings.new(initial: Values?): Settings
 		tutorialSeen = base.tutorialSeen,
 		cloth = base.cloth,
 		jewel = base.jewel,
+		finisher = base.finisher,
 	}
 	local listeners: { (values: Values) -> () } = {}
 
@@ -124,6 +128,12 @@ function ClientSettings.new(initial: Values?): Settings
 		setJewel = function(jewelId: string)
 			if values.jewel ~= jewelId then
 				values.jewel = jewelId
+				changed()
+			end
+		end,
+		setFinisher = function(finisherId: string)
+			if values.finisher ~= finisherId then
+				values.finisher = finisherId
 				changed()
 			end
 		end,

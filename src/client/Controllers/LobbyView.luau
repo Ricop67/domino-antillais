@@ -24,12 +24,16 @@ export type Actions = {
 	onHowToPlay: () -> (),
 	onShop: () -> (),
 	onJewels: () -> (),
+	onFinishers: () -> (),
+	onPacks: () -> (),
 }
 
 export type LobbyView = {
 	render: (model: LobbyClient.LobbyModel) -> (),
 	setProfileText: (text: string) -> (),
 	setJewelsNew: (isNew: boolean) -> (), -- étiquette « Nouveau ! » sur le bouton Bijoux
+	setSuppressed: (hidden: boolean) -> (), -- cache le menu (aperçu d'un coup final sur la table)
+	setPacks: (count: number) -> (), -- sacs madras à ouvrir (étiquette sur le bouton)
 }
 
 local LobbyView = {}
@@ -190,6 +194,23 @@ function LobbyView.new(playerGui: PlayerGui, actions: Actions): LobbyView
 	jewelsStroke.Parent = jewelsButton
 	jewelsButton.Parent = menu
 	jewelsButton.Activated:Connect(actions.onJewels)
+	-- coups finals : sous les bijoux
+	local finishersButton = jewelsButton:Clone()
+	finishersButton.Name = "Finishers"
+	finishersButton.Position = UDim2.fromScale(0.98, 0.23)
+	finishersButton.Text = "Coups finals"
+	finishersButton.Parent = menu
+	finishersButton.Activated:Connect(actions.onFinishers)
+	-- sacs madras (gratuits) : sous les coups finals, avec le nombre de sacs à ouvrir
+	local packsButton = jewelsButton:Clone()
+	packsButton.Name = "Packs"
+	packsButton.Position = UDim2.fromScale(0.98, 0.33)
+	packsButton.Text = "Sacs madras"
+	packsButton.Parent = menu
+	packsButton.Activated:Connect(actions.onPacks)
+	local packsTag = shopTag:Clone()
+	packsTag.Visible = false
+	packsTag.Parent = packsButton
 	local jewelsTag = shopTag:Clone()
 	jewelsTag.Visible = false
 	jewelsTag.Parent = jewelsButton
@@ -278,6 +299,13 @@ function LobbyView.new(playerGui: PlayerGui, actions: Actions): LobbyView
 		end,
 		setJewelsNew = function(isNew: boolean)
 			jewelsTag.Visible = isNew
+		end,
+		setSuppressed = function(hidden: boolean)
+			gui.Enabled = not hidden
+		end,
+		setPacks = function(count: number)
+			packsTag.Visible = count > 0
+			packsTag.Text = `{count} à ouvrir`
 		end,
 	}
 end

@@ -138,6 +138,7 @@ export type SeatView = {
 	score: number,
 	jewel: string?, -- bijou en or porté (public, purement visuel)
 	userId: number?, -- humain : pour afficher son avatar Roblox (public) ; nil pour un bot
+	finisher: string?, -- coup final choisi (public, purement visuel) ; nil pour un bot
 }
 
 -- Ce qu'un client reçoit : SA main uniquement, le reste est public.
@@ -158,6 +159,8 @@ export type ClientView = {
 	lastAction: HistoryEntry?,
 	lastPower: number?, -- force de frappe du dernier domino posé (0 à 1), purement visuelle
 	winsToMatch: number, -- manches pour gagner la partie (coup final côté client)
+	-- coup final joué (table cassée) : "long" si quelqu'un à la table le voit pour la 1re fois, sinon "short"
+	finisherVersion: string?,
 	roundNumber: number,
 	roundResult: RoundResult?,
 	matchResult: MatchResult?,
@@ -187,6 +190,11 @@ export type Deps = {
 	autoFill: boolean?,
 	-- bijou porté par un humain (userId), validé par DataService ; purement visuel
 	getJewel: ((userId: number) -> string?)?,
+	-- coup final choisi par un humain, validé par DataService ; purement visuel
+	getFinisher: ((userId: number) -> string?)?,
+	-- coup final joué : version (« long » / « short ») et durée de sa cinématique, selon qui le voit déjà
+	-- (viewers = humains de la table) ; la fin de partie attend la fin de la cinématique
+	finisherPlan: ((finisherId: string?, viewers: { number }) -> (string, number))?,
 }
 
 export type GameTable = {
@@ -230,7 +238,7 @@ GameService.DEFAULT_SETTINGS = table.freeze({
 	botMaxDelay = 1.6,
 	dealSeconds = 1.5,
 	roundEndSeconds = 4,
-	matchEndSeconds = 11, -- cinématique du coup final (~5 s) puis écran de fin lisible
+	matchEndSeconds = 8, -- écran de fin ; + la durée de la cinématique quand la table casse
 	maxRequestsPerSecond = 5,
 } :: Settings)
 
@@ -241,6 +249,7 @@ end
 -- Force de frappe : purement visuelle (animation, son, secousse), jamais utilisée par les règles.
 GameService.DEFAULT_POWER = 0.5
 GameService.BOT_MAX_POWER = 0.9
+GameService.BREAK_POWER = 0.95 -- = GameClient.BREAK_POWER : coup final réussi, la table casse
 
 local function clampPower(value: any): number
 	if typeof(value) ~= "number" or value ~= value or value == math.huge or value == -math.huge then
@@ -315,6 +324,7 @@ function GameService.new(deps: Deps): GameTable
 	local phase: TablePhase = "Waiting"
 	local state: TableState? = nil
 	local lastPower: number? = nil
+	local finisherVersion: string? = nil
 	local turnEndsAt: number? = nil
 	local seats: { Seat } = {}
 	for i = 1, playerCount do
@@ -393,6 +403,11 @@ function GameService.new(deps: Deps): GameTable
 				handCount = if s then #s.hands[i] else 0,
 				score = if s then s.scores[i] else 0,
 				userId = if seat.occupant == "human" then seat.userId else nil,
+				finisher = if seat.occupant == "human"
+						and seat.userId
+						and deps.getFinisher
+					then deps.getFinisher(seat.userId)
+					else nil,
 				jewel = if seat.occupant == "human"
 						and seat.userId
 						and deps.getJewel
@@ -440,6 +455,7 @@ function GameService.new(deps: Deps): GameTable
 			lastAction = lastAction,
 			lastPower = if lastAction and lastAction.kind == "play" then lastPower else nil,
 			winsToMatch = deps.config.winsToMatch,
+			finisherVersion = if phase == "MatchEnd" then finisherVersion else nil,
 			roundNumber = if s then s.roundNumber else 0,
 			roundResult = if s and s.roundResult then table.clone(s.roundResult) else nil,
 			matchResult = if s and s.matchResult then table.clone(s.matchResult) else nil,
@@ -594,6 +610,7 @@ function GameService.new(deps: Deps): GameTable
 	end
 
 	performMove = function(move: Move, power: number?)
+		local mover = (state :: TableState).currentPlayer
 		local newState = engine.applyMove(state :: TableState, move)
 		state = newState
 		lastPower = if move.kind == "play" then power or GameService.DEFAULT_POWER else nil
@@ -610,12 +627,41 @@ function GameService.new(deps: Deps): GameTable
 			end)
 		else
 			phase = "MatchEnd"
+			-- coup final réussi par le gagnant : sa cinématique se joue, la fin de partie l'attend
+			local extra = 0
+			finisherVersion = nil
+			local result = newState.matchResult
+			local winnerSeat = seats[mover]
+			if
+				move.kind == "play"
+				and (lastPower or 0) >= GameService.BREAK_POWER
+				and result
+				and result.winner == mover
+				and winnerSeat.occupant == "human"
+				and winnerSeat.userId
+			then
+				local viewers: { number } = {}
+				for _, seat in seats do
+					if seat.occupant == "human" and seat.connected and seat.userId then
+						table.insert(viewers, seat.userId)
+					end
+				end
+				local finisherId = if deps.getFinisher then deps.getFinisher(winnerSeat.userId) else nil
+				local plan = deps.finisherPlan
+				if plan then
+					local version, seconds = plan(finisherId, viewers)
+					finisherVersion = version
+					extra = seconds
+				else
+					finisherVersion = "short"
+				end
+			end
 			broadcast()
 			local onMatchEnd = deps.onMatchEnd
 			if onMatchEnd and newState.matchResult then
 				onMatchEnd(newState.matchResult, seatUserIds(), table.clone(newState.scores))
 			end
-			setTimer("phase", settings.matchEndSeconds, finishMatch)
+			setTimer("phase", settings.matchEndSeconds + extra, finishMatch)
 		end
 	end
 

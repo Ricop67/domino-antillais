@@ -81,7 +81,7 @@ type Harness = {
 	client: GameClient.GameClient,
 }
 
-local function newTable(): Harness
+local function newTable(plan: ((string?, { number }) -> (string, number))?): Harness
 	local clock = VirtualClock.new()
 	local h: Harness = { clock = clock, gameTable = nil :: any, model = nil, client = nil :: any }
 	h.client = GameClient.new({
@@ -121,6 +121,10 @@ local function newTable(): Harness
 				h.client.onGameState(view :: any)
 			end
 		end,
+		getFinisher = function(): string?
+			return "tonton_dunk"
+		end,
+		finisherPlan = plan,
 	})
 	h.gameTable.addPlayer({ userId = 1 }, 1, "Moi")
 	return h
@@ -172,6 +176,47 @@ test("jouer avec la jauge réussie : partie gagnée et table cassée chez moi", 
 	expect(h.gameTable.getPhase(), "MatchEnd", "partie finie")
 	expect(after.tableBreak, true, "table cassée")
 	expect(after.breakSeat, assert(h.gameTable.getSeatOf(1), "assis"), "par moi")
+end)
+
+test("cinématique longue : le serveur l'annonce et la partie suivante attend qu'elle finisse", function()
+	local asked: { number }? = nil
+	local h = newTable(function(finisherId: string?, viewers: { number }): (string, number)
+		expect(finisherId, "tonton_dunk", "le coup final du gagnant")
+		asked = viewers
+		return "long", 17
+	end)
+	untilChainStarted(h)
+	assert(h.gameTable.debugFinisher(1), "prêt")
+	h.client.tapTile((assert(h.model, "modèle")).hand[1].id, 1)
+	if (h.model :: GameClient.DisplayModel).sideChoice then
+		h.client.chooseSide("right")
+	end
+	local model = assert(h.model, "modèle")
+	expect(model.breakLong, true, "version longue chez le client")
+	expect(model.breakFinisher, "tonton_dunk", "le bon coup final")
+	expect(#(assert(asked, "plan demandé")), 1, "un seul humain à la table")
+	local base = GameService.DEFAULT_SETTINGS.matchEndSeconds
+	h.clock.advance(base + 16)
+	expect(h.gameTable.getPhase(), "MatchEnd", "toujours la fin de partie : la cinématique n'est pas finie")
+	h.clock.advance(1.5)
+	assert(h.gameTable.getPhase() ~= "MatchEnd", "puis la suite")
+end)
+
+test("sans coup final réussi : fin de partie normale, aucune version annoncée", function()
+	local h = newTable(function(): (string, number)
+		error("ne doit pas être appelé")
+	end)
+	untilChainStarted(h)
+	assert(h.gameTable.debugFinisher(1), "prêt")
+	h.client.tapTile((assert(h.model, "modèle")).hand[1].id, 0.5) -- jauge ratée
+	if (h.model :: GameClient.DisplayModel).sideChoice then
+		h.client.chooseSide("right")
+	end
+	local model = assert(h.model, "modèle")
+	expect(model.tableBreak, false, "la table tient")
+	expect(model.breakLong, false, "pas de version")
+	h.clock.advance(GameService.DEFAULT_SETTINGS.matchEndSeconds + 0.5)
+	assert(h.gameTable.getPhase() ~= "MatchEnd", "fin de partie à la durée normale")
 end)
 
 print(`\n{passed} réussis, {failed} échoués`)

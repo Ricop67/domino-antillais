@@ -248,5 +248,22 @@ def main():
         print(f"{name:10s} {len(samples) / RATE:5.2f} s  pic {np.max(np.abs(samples)) / 32767:.2f}  -> {os.path.normpath(path)}")
 
 
+def main_finishers():
+    """Bandes-son des coups finals (tools/finisher_sounds.py) dans assets/sounds/finishers/."""
+    import finisher_sounds
+
+    out_dir = os.path.join(OUT_DIR, "finishers")
+    os.makedirs(out_dir, exist_ok=True)
+    for name, samples in finisher_sounds.build_all().items():
+        path = os.path.join(out_dir, f"{name}.wav")
+        with wave.open(path, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(RATE)
+            out.writeframes(samples.tobytes())
+        print(f"{name:22s} {len(samples) / RATE:5.2f} s  -> {os.path.normpath(path)}")
+
+
 if __name__ == "__main__":
     main()
+    main_finishers()

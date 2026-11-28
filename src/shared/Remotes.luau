@@ -11,7 +11,10 @@
 --   SaveSettings  client -> serveur : réglages { viewMode, viewModeChosen, effectsEnabled, shakeLevel, soundEnabled, cloth, ... }
 --   QuickChat     client -> serveur : { phraseId: string } (phrase prédéfinie, voir shared/QuickChat)
 --   ChatBubble    serveur -> client : { seat: number, phraseId: string } (joueurs de la même table)
---   ShopRequest   client -> serveur : { clothId: string } (achat en pièces ; Robux = Game Pass, vu par le serveur)
+--   ShopRequest   client -> serveur : { clothId: string } ou { finisherId: string } (achat en pièces ;
+--                                     Robux = Game Pass, vu par le serveur)
+--   PackRequest   client -> serveur : aucun argument (ouvrir un sac madras gagné en jouant)
+--   PackResult    serveur -> client : { rewards: { { rarity, kind, id?, amount } } } (tirage du serveur)
 --   StudioDebug   client -> serveur : { action: "boost" | "finisher" } ; écouté UNIQUEMENT dans Studio
 --   StudioDebugResult serveur -> client : { action: string, ok: boolean } (message de confirmation)
 
@@ -32,6 +35,8 @@ local EVENT_NAMES = {
 	"ShopRequest",
 	"StudioDebug",
 	"StudioDebugResult",
+	"PackRequest",
+	"PackResult",
 }
 
 export type PlayRequest = {
@@ -52,6 +57,8 @@ export type Remotes = {
 	ShopRequest: RemoteEvent,
 	StudioDebug: RemoteEvent,
 	StudioDebugResult: RemoteEvent,
+	PackRequest: RemoteEvent,
+	PackResult: RemoteEvent,
 }
 
 local function createFolder(): Instance
@@ -90,6 +97,8 @@ local remotes: Remotes = {
 	ShopRequest = getEvent("ShopRequest"),
 	StudioDebug = getEvent("StudioDebug"),
 	StudioDebugResult = getEvent("StudioDebugResult"),
+	PackRequest = getEvent("PackRequest"),
+	PackResult = getEvent("PackResult"),
 }
 
 return remotes

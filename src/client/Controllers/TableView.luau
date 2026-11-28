@@ -50,7 +50,9 @@ export type Actions = {
 export type Options = {
 	settings: ClientSettings.Settings,
 	onTileLanded: (isMine: boolean, power: number) -> (),
-	onTableBreak: (isMine: boolean) -> (), -- coup final réussi : la table casse
+	-- coup final réussi : la table casse ; withSound = false quand la bande-son du coup final joue déjà
+	onTableBreak: (isMine: boolean, withSound: boolean) -> (),
+	playFinisherSound: (name: string) -> (),
 }
 
 export type TableView = {
@@ -60,6 +62,8 @@ export type TableView = {
 	-- bulle de tchatche à côté du joueur qui parle (seat = siège côté serveur)
 	showChatBubble: (seat: number, text: string, seconds: number) -> (),
 	hud: Frame, -- cadre de l'interface de jeu (pour y ajouter des boutons)
+	-- joue un coup final en aperçu sur la table 3D ; false si impossible (2D, partie en cours…)
+	previewFinisher: (finisherId: string, onDone: () -> ()) -> boolean,
 }
 
 type SeatPanel = {
@@ -612,9 +616,24 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 
 	-- Table (2D ou 3D) ---------------------------------------------------
 
+	-- coup final en 3D : l'interface s'efface pendant la cinématique, l'écran de fin attend sa fin
+	local finisherActive = false
+	local rerender: () -> () = function() end
 	local boardOptions: Board2D.BoardOptions = {
 		settings = settings,
 		onTileLanded = options.onTileLanded,
+		playFinisherSound = options.playFinisherSound,
+		onFinisher = function(event: "start" | "impact" | "end", isMine: boolean)
+			if event == "start" then
+				finisherActive = true
+				rerender()
+			elseif event == "impact" then
+				options.onTableBreak(isMine, false)
+			else
+				finisherActive = false
+				rerender()
+			end
+		end,
 		getSeatPoint = function(position: GameClient.SeatPosition): Vector2?
 			local panel = panels[position]
 			return if panel and panel.frame.Visible then centerOf(panel.frame) else nil
@@ -658,6 +677,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 
 	local breakStarted = false
 	local breakHoldUntil = 0
+	local FLAT_BREAK_HOLD = 1.5 -- en 2D : un temps pour le son et la secousse avant l'écran de fin
 	local render: (model: GameClient.DisplayModel) -> ()
 	function render(model: GameClient.DisplayModel)
 		lastModel = model
@@ -711,33 +731,32 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			rightChoice.Text = `Bout {sideChoice.rightEnd}`
 		end
 
-		-- casse de table : une seule fois par partie, l'écran de fin attend la fin de l'animation
+		-- casse de table : en 3D, la cinématique prévient (début, impact, fin) ; en 2D, son et secousse tout de suite
 		setGauge(model.finisher)
 		if model.tableBreak and not breakStarted then
 			breakStarted = true
-			breakHoldUntil = os.clock() + Finisher.BREAK_SECONDS
-			local isMine = model.breakSeat == model.mySeat
-			task.delay(Finisher.BREAK_DELAY, function()
-				options.onTableBreak(isMine)
-			end)
-			task.delay(Finisher.BREAK_SECONDS, function()
-				local latest = lastModel
-				if latest then
-					render(latest)
-				end
-			end)
+			if boardMode ~= "3d" then
+				breakHoldUntil = os.clock() + FLAT_BREAK_HOLD
+				options.onTableBreak(model.breakSeat == model.mySeat, true)
+				task.delay(FLAT_BREAK_HOLD, rerender)
+			end
 		elseif not model.tableBreak then
 			breakStarted = false
 			breakHoldUntil = 0
 		end
-		local breaking = os.clock() < breakHoldUntil
-		-- cinématique 3D du coup final : l'interface s'efface le temps de la scène
-		local values = settings.get()
-		content.Visible = not (breaking and values.viewMode == "3d" and values.effectsEnabled)
+		local breaking = finisherActive or os.clock() < breakHoldUntil
+		content.Visible = not finisherActive
 		local endShown = renderMatchEnd(model.matchSummary, breaking)
 		banner.Visible = model.banner ~= nil and not endShown
 		bannerText.Text = model.banner or ""
 		status.Text = actions.getStatusText()
+	end
+
+	rerender = function()
+		local latest = lastModel
+		if latest then
+			render(latest)
+		end
 	end
 
 	-- Bulles de tchatche : une par place, à côté de son panneau.
@@ -829,6 +848,13 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 			board.applyShake(dx, dy)
 		end,
 		showToast = showToast,
+		previewFinisher = function(finisherId: string, onDone: () -> ()): boolean
+			local play = board.preview
+			if boardMode ~= "3d" or play == nil then
+				return false
+			end
+			return play(finisherId, onDone)
+		end,
 		showChatBubble = showChatBubble,
 		hud = content,
 	}

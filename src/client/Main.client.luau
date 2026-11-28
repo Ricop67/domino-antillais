@@ -10,13 +10,19 @@ local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
 local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
+local FinisherCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FinisherCatalog"))
+local PackOdds = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("PackOdds"))
 local JewelCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("JewelCatalog"))
 local Remotes = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Remotes"))
 local Controllers = script.Parent.Controllers
 local ClientSettings = require(Controllers.ClientSettings)
 local DeviceProfile = require(Controllers.DeviceProfile)
 local Effects = require(Controllers.Effects)
+local FinisherClient = require(Controllers.FinisherClient)
+local FinisherView = require(Controllers.FinisherView)
 local GameClient = require(Controllers.GameClient)
+local PackClient = require(Controllers.PackClient)
+local PackView = require(Controllers.PackView)
 local JewelClient = require(Controllers.JewelClient)
 local JewelView = require(Controllers.JewelView)
 local LobbyClient = require(Controllers.LobbyClient)
@@ -119,6 +125,7 @@ view = TableView.new(playerGui, {
 	settings = settings,
 	onTileLanded = effects.onTileLanded,
 	onTableBreak = effects.onTableBreak,
+	playFinisherSound = effects.playFinisher,
 })
 effects.setShakeApplier(view.applyShake)
 
@@ -198,10 +205,81 @@ jewelView = JewelView.new(playerGui, {
 })
 jewelView.render(jewels.getModel())
 
+-- Coups finals : choisir, acheter (pièces gagnées en jouant ou Game Pass), voir sur la table.
+local finisherView: FinisherView.FinisherView
+local finishers: FinisherClient.FinisherClient
+finishers = FinisherClient.new({
+	catalog = FinisherCatalog,
+	now = os.time,
+	getEquipped = function(): string
+		return settings.get().finisher
+	end,
+	equip = function(finisherId: string)
+		settings.setFinisher(finisherId)
+	end,
+	sendBuy = function(finisherId: string)
+		Remotes.ShopRequest:FireServer({ finisherId = finisherId })
+	end,
+	promptRobux = function(gamePassId: number)
+		MarketplaceService:PromptGamePassPurchase(Players.LocalPlayer, gamePassId)
+	end,
+	preview = function(finisherId: string): boolean
+		local started = view.previewFinisher(finisherId, function()
+			lobbyView.setSuppressed(false)
+			finishers.open()
+		end)
+		if started then
+			finishers.close()
+			lobbyView.setSuppressed(true)
+		end
+		return started
+	end,
+	schedule = schedule,
+	onChanged = function(model: FinisherClient.FinisherModel)
+		finisherView.render(model)
+	end,
+})
+finisherView = FinisherView.new(playerGui, {
+	onTap = finishers.tap,
+	onWatch = finishers.watch,
+	onClose = finishers.close,
+})
+finisherView.render(finishers.getModel())
+settings.onChanged(function()
+	finishers.refresh()
+end)
+
+-- Sacs madras : gratuits, gagnés en jouant ; le serveur tire au sort, les chances sont affichées.
+local packView: PackView.PackView
+local packs = PackClient.new({
+	odds = PackOdds.LIST,
+	nameOf = function(kind: string, id: string): string
+		return if kind == "cloth" then ClothCatalog.get(id).name else FinisherCatalog.get(id).name
+	end,
+	sendOpen = function()
+		Remotes.PackRequest:FireServer()
+	end,
+	schedule = schedule,
+	onChanged = function(model: PackClient.PackModel)
+		packView.render(model)
+		if lobbyView then
+			lobbyView.setPacks(model.packs)
+		end
+	end,
+})
+packView = PackView.new(playerGui, {
+	onOpen = packs.tapOpen,
+	onClose = packs.close,
+})
+packView.render(packs.getModel())
+Remotes.PackResult.OnClientEvent:Connect(packs.onResult)
+
 lobbyView = LobbyView.new(playerGui, {
 	onHowToPlay = tutorial.start,
 	onShop = shop.open,
 	onJewels = jewels.open,
+	onFinishers = finishers.open,
+	onPacks = packs.open,
 	onPlay = function()
 		lobby.play()
 	end,
@@ -234,6 +312,8 @@ Remotes.PlayerData.OnClientEvent:Connect(function(data: PlayerDataClient.PublicD
 	local statsBefore = playerData.getStats()
 	playerData.onPlayerData(data)
 	shop.onPlayerData(data)
+	finishers.onPlayerData(data :: any)
+	packs.onPlayerData(data.packs)
 	local unlocked = jewels.onStats(statsBefore, data.stats)
 	if #unlocked > 0 then
 		-- après le toast des pièces gagnées
@@ -284,6 +364,7 @@ if RunService:IsStudio() then
 			fail = "Studio : F3 marche en pleine partie, après le premier domino posé",
 		},
 	}
+	local galleryIndex = 0
 	UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 		if processed then
 			return
@@ -292,6 +373,15 @@ if RunService:IsStudio() then
 			Remotes.StudioDebug:FireServer({ action = "boost" })
 		elseif input.KeyCode == Enum.KeyCode.F3 then
 			Remotes.StudioDebug:FireServer({ action = "finisher" })
+		elseif input.KeyCode == Enum.KeyCode.F4 then
+			-- galerie : chaque appui joue le coup final suivant sur la table (hors partie en cours)
+			galleryIndex = galleryIndex % #FinisherCatalog.LIST + 1
+			local entry = FinisherCatalog.LIST[galleryIndex]
+			if view.previewFinisher(entry.id, function() end) then
+				print(`[Studio] Galerie : {entry.name}`)
+			else
+				view.showToast("Studio : F4 marche en 3D, hors partie en cours (menu ou fin de partie)")
+			end
 		end
 	end)
 	Remotes.StudioDebugResult.OnClientEvent:Connect(function(result: any)
@@ -300,7 +390,7 @@ if RunService:IsStudio() then
 			view.showToast(if result.ok then messages.ok else messages.fail)
 		end
 	end)
-	view.showToast("Studio : F2 = tout débloquer, F3 = coup final")
+	view.showToast("Studio : F2 = tout débloquer, F3 = coup final, F4 = galerie des coups finals")
 end
 
 -- Détection des appareils lents : en 3D, on mesure quelques secondes ; trop lent -> 2D.

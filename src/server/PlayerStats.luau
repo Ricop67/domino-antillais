@@ -15,6 +15,7 @@ export type SavedSettings = {
 	tutorialSeen: boolean,
 	cloth: string, -- nappe madras (identifiant de shared/ClothCatalog)
 	jewel: string, -- bijou en or porté (identifiant de shared/JewelCatalog, "" = aucun)
+	finisher: string, -- coup final choisi (identifiant de shared/FinisherCatalog)
 }
 
 export type Stats = {
@@ -31,6 +32,8 @@ export type ProfileData = {
 	stats: Stats,
 	settings: SavedSettings,
 	ownedCloths: { [string]: boolean }, -- nappes débloquées (boutique)
+	ownedFinishers: { [string]: boolean }, -- coups finals débloqués (boutique, sacs)
+	packs: number, -- sacs madras à ouvrir (gagnés en jouant, jamais vendus)
 }
 
 -- Ce qu'il faut savoir d'une nappe pour l'acheter (copie de ClothCatalog.Cloth, require impossible ici).
@@ -39,7 +42,7 @@ export type ShopItem = {
 	price: { kind: string, amount: number, gamePassId: number },
 }
 
-export type BuyResult = "ok" | "unknown" | "owned" | "notForCoins" | "tooPoor"
+export type BuyResult = "ok" | "unknown" | "owned" | "notForCoins" | "tooPoor" | "notOnSale"
 
 -- Résultat d'une partie pour un joueur.
 export type MatchInfo = {
@@ -63,6 +66,8 @@ export type PublicData = {
 	stats: Stats,
 	settings: SavedSettings,
 	ownedCloths: { [string]: boolean },
+	ownedFinishers: { [string]: boolean },
+	packs: number,
 	gained: number?, -- pièces gagnées à la dernière partie
 }
 
@@ -70,6 +75,8 @@ local PlayerStats = {}
 
 -- Nappe des nouveaux joueurs (= ClothCatalog.DEFAULT_ID, vérifié par les tests).
 PlayerStats.DEFAULT_CLOTH = "klasik"
+-- Coup final des nouveaux joueurs (= FinisherCatalog.DEFAULT_ID, vérifié par les tests).
+PlayerStats.DEFAULT_FINISHER = "kout_tonne"
 
 -- Pièces gagnées en jouant (jamais misées).
 PlayerStats.REWARDS = table.freeze({
@@ -100,17 +107,20 @@ function PlayerStats.template(): ProfileData
 			tutorialSeen = false,
 			cloth = PlayerStats.DEFAULT_CLOTH,
 			jewel = "",
+			finisher = PlayerStats.DEFAULT_FINISHER,
 		},
 		ownedCloths = { [PlayerStats.DEFAULT_CLOTH] = true },
+		ownedFinishers = { [PlayerStats.DEFAULT_FINISHER] = true },
+		packs = 1, -- sac de bienvenue
 	}
 end
 
--- Achat d'une nappe avec les pièces gagnées en jouant. item = nil si la nappe n'existe pas.
-function PlayerStats.buyWithCoins(data: ProfileData, item: ShopItem?): BuyResult
+-- Achat avec les pièces gagnées en jouant, dans une collection (nappes, coups finals).
+local function buyInto(data: ProfileData, owned: { [string]: boolean }, item: ShopItem?): BuyResult
 	if item == nil then
 		return "unknown"
 	end
-	if data.ownedCloths[item.id] then
+	if owned[item.id] then
 		return "owned"
 	end
 	local price = item.price
@@ -121,8 +131,30 @@ function PlayerStats.buyWithCoins(data: ProfileData, item: ShopItem?): BuyResult
 		return "tooPoor"
 	end
 	data.coins -= price.amount
-	data.ownedCloths[item.id] = true
+	owned[item.id] = true
 	return "ok"
+end
+
+-- Achat d'une nappe avec les pièces gagnées en jouant. item = nil si la nappe n'existe pas.
+function PlayerStats.buyWithCoins(data: ProfileData, item: ShopItem?): BuyResult
+	return buyInto(data, data.ownedCloths, item)
+end
+
+-- Achat d'un coup final en pièces ; onSale = false hors de son évènement (ex. Carnaval).
+function PlayerStats.buyFinisher(data: ProfileData, item: ShopItem?, onSale: boolean): BuyResult
+	if item ~= nil and not data.ownedFinishers[item.id] and not onSale then
+		return "notOnSale"
+	end
+	return buyInto(data, data.ownedFinishers, item)
+end
+
+-- Coup final donné sans pièces (Game Pass vérifié par le serveur, sac gagné en jouant).
+function PlayerStats.grantFinisher(data: ProfileData, finisherId: string): boolean
+	if data.ownedFinishers[finisherId] then
+		return false
+	end
+	data.ownedFinishers[finisherId] = true
+	return true
 end
 
 -- Nappe donnée sans paiement en pièces (Game Pass acheté en Robux, vérifié par le serveur).
@@ -145,6 +177,87 @@ function PlayerStats.studioBoost(data: ProfileData, goals: { [string]: number },
 		end
 	end
 	data.coins += coins
+end
+
+-- Sacs madras (booster) : GRATUITS, gagnés en jouant, jamais vendus. Trois dominos se retournent ;
+-- chacun donne une récompense selon sa rareté. Probabilités affichées au joueur avant l'ouverture.
+PlayerStats.PACK_EVERY_MATCHES = 3
+PlayerStats.PACK_REWARDS = 3
+export type Rarity = "common" | "rare" | "epic" | "legendary"
+PlayerStats.PACK_ODDS = table.freeze({ -- en pourcentage, total 100
+	{ rarity = "common" :: Rarity, percent = 70, coins = { 10, 30 } },
+	{ rarity = "rare" :: Rarity, percent = 22, coins = { 50, 100 } },
+	{ rarity = "epic" :: Rarity, percent = 7, coins = { 200, 200 } }, -- une nappe, sinon 200 pièces
+	{ rarity = "legendary" :: Rarity, percent = 1, coins = { 500, 500 } }, -- un coup final, sinon 500 pièces
+})
+
+export type PackReward = {
+	rarity: Rarity,
+	kind: "coins" | "cloth" | "finisher",
+	id: string?, -- nappe ou coup final
+	amount: number, -- pièces (0 pour un objet)
+}
+
+-- Objets qu'un sac peut donner : ceux qui s'achètent en pièces (jamais ceux en Robux).
+export type PackPool = { cloths: { string }, finishers: { string } }
+
+-- Ouvre un sac ; nil s'il n'en reste pas. rng(min, max) injecté (serveur : Random ; tests : graine fixe).
+function PlayerStats.openPack(data: ProfileData, pool: PackPool, rng: (number, number) -> number): { PackReward }?
+	if data.packs <= 0 then
+		return nil
+	end
+	data.packs -= 1
+	local rewards: { PackReward } = {}
+	for _ = 1, PlayerStats.PACK_REWARDS do
+		local roll = rng(1, 100)
+		local chosen = PlayerStats.PACK_ODDS[1]
+		local total = 0
+		for _, odds in PlayerStats.PACK_ODDS do
+			total += odds.percent
+			if roll <= total then
+				chosen = odds
+				break
+			end
+		end
+		local reward: PackReward = {
+			rarity = chosen.rarity,
+			kind = "coins",
+			id = nil,
+			amount = rng(chosen.coins[1], chosen.coins[2]),
+		}
+		-- épique : une nappe pas encore possédée ; légendaire : un coup final pas encore possédé
+		local candidates: { string } = {}
+		local owned: { [string]: boolean }? = nil
+		if chosen.rarity == "epic" then
+			owned = data.ownedCloths
+			for _, id in pool.cloths do
+				if not data.ownedCloths[id] then
+					table.insert(candidates, id)
+				end
+			end
+		elseif chosen.rarity == "legendary" then
+			owned = data.ownedFinishers
+			for _, id in pool.finishers do
+				if not data.ownedFinishers[id] then
+					table.insert(candidates, id)
+				end
+			end
+		end
+		if owned and #candidates > 0 then
+			local id = candidates[rng(1, #candidates)]
+			owned[id] = true
+			reward = {
+				rarity = chosen.rarity,
+				kind = if chosen.rarity == "epic" then "cloth" else "finisher",
+				id = id,
+				amount = 0,
+			}
+		else
+			data.coins += reward.amount
+		end
+		table.insert(rewards, reward)
+	end
+	return rewards
 end
 
 -- Résultat par joueur humain encore assis (siège -> userId), scores = manches gagnées par siège.
@@ -188,6 +301,9 @@ function PlayerStats.recordMatch(data: ProfileData, info: MatchInfo): number
 		stats.cochonsSuffered += 1
 	end
 	data.coins += gained
+	if stats.matchesPlayed % PlayerStats.PACK_EVERY_MATCHES == 0 then
+		data.packs += 1 -- un sac toutes les quelques parties jouées
+	end
 	return gained
 end
 
@@ -200,7 +316,8 @@ local SHAKE_LEVELS: { [string]: boolean } = { strong = true, soft = true, off = 
 function PlayerStats.validateSettings(
 	payload: any,
 	allowedCloths: { [string]: any },
-	allowedJewels: { [string]: any }?
+	allowedJewels: { [string]: any }?,
+	allowedFinishers: { [string]: any }?
 ): SavedSettings?
 	if typeof(payload) ~= "table" then
 		return nil
@@ -212,6 +329,15 @@ function PlayerStats.validateSettings(
 	local soundEnabled = rawget(payload, "soundEnabled")
 	local tutorialSeen = rawget(payload, "tutorialSeen")
 	local cloth = rawget(payload, "cloth")
+	local finisher = rawget(payload, "finisher")
+	if finisher == nil then
+		finisher = PlayerStats.DEFAULT_FINISHER -- client sans coup final
+	end
+	local finisherOwned = finisher == PlayerStats.DEFAULT_FINISHER
+		or (allowedFinishers ~= nil and allowedFinishers[finisher] ~= nil)
+	if typeof(finisher) ~= "string" or not finisherOwned then
+		return nil
+	end
 	local jewel = rawget(payload, "jewel")
 	if jewel == nil then
 		jewel = "" -- client sans bijou
@@ -245,6 +371,7 @@ function PlayerStats.validateSettings(
 		tutorialSeen = tutorialSeen,
 		cloth = cloth,
 		jewel = jewel,
+		finisher = finisher,
 	}
 end
 
@@ -255,6 +382,8 @@ function PlayerStats.publicView(data: ProfileData, gained: number?): PublicData
 		stats = table.clone(data.stats),
 		settings = table.clone(data.settings),
 		ownedCloths = table.clone(data.ownedCloths),
+		ownedFinishers = table.clone(data.ownedFinishers),
+		packs = data.packs,
 		gained = gained,
 	}
 end

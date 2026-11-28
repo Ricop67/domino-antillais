@@ -6,7 +6,7 @@ Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrè
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
-- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d`, `lune run tests/lobby`, `lune run tests/data`, `lune run tests/chat`, `lune run tests/shop`, `lune run tests/jewels` et `lune run tests/studio`
+- Tests hors Studio avec Lune : `lune run tests/rules`, `lune run tests/bots`, `lune run tests/simulate`, `lune run tests/client`, `lune run tests/table3d`, `lune run tests/lobby`, `lune run tests/data`, `lune run tests/chat`, `lune run tests/shop`, `lune run tests/jewels`, `lune run tests/studio`, `lune run tests/finishers` et `lune run tests/animation`
 - Lint : `selene src tests`
 - Format : `stylua src tests`
 - Après CHAQUE modification de code : lancer stylua, selene, puis les tests Lune concernés. Ne jamais dire
@@ -40,6 +40,8 @@ src/
     QuickChat.luau     (les 12 phrases créoles prédéfinies : id, texte, sens ; pur)
     ClothCatalog.luau  (nappes madras : motifs générés par code, prix (gratuit / pièces / Robux), GAME_PASS_IDS ; pur)
     JewelCatalog.luau  (bijoux en or créoles : récompenses d'exploits débloquées par les stats, jamais vendus ; pur)
+    FinisherCatalog.luau (9 coups finals façon animé : minutage long/court, style de casse, prix, évènements ; pur)
+    PackOdds.luau      (chances affichées des sacs madras ; copie de PlayerStats.PACK_ODDS, vérifiée par les tests)
   client/
     Main.client.luau
     Controllers/  GameClient.luau (état + clics, sans API Roblox, testable sous Lune),
@@ -50,8 +52,17 @@ src/
                   EffectsConfig.luau (purs, testés sous Lune),
                   HandAnimator3D.luau (vraie main et vrai bras de l'avatar, étirés depuis l'épaule, qui posent et claquent le domino),
                   Finisher.luau (jauge du coup final, seuil de la casse ; pur, testé sous Lune),
-                  TableBreak3D.luau (casse de table : éclair, onde de choc, morceaux, dominos projetés, réparation),
-                  FinisherCinematic.luau (cinématique façon animé du coup final : gros plan, aura, ralenti, impact),
+                  FinisherTimeline.luau (horloge des cinématiques : arrêt sur image, passer, 3 flashs/s max ; pur),
+                  FinisherEngine.luau (moteur commun des coups finals : barres, lignes de vitesse, impact, FOV, phrase…),
+                  Finishers/ (un script par coup final + _Kit : caméras, accessoires, ondes, feux d'artifice,
+                              aura Saiyan ; _TontonMoves : feuille d'animation de Tonton Dunk, pure et testée),
+                  AvatarActor.luau (l'avatar du gagnant, R15 ou R6 : poses, déplacement, clips d'images clés),
+                  KeyframeClip.luau (animation par images clés : courbes souples, dépassement, retard ; pur, testé),
+                  JointPose.luau (articulations d'avatar : anciennes Motor6D ou nouvelles AnimationConstraint),
+                  TableBreak3D.luau (casse : morceaux, moitiés, fleur, étoile, envol, eau, confettis, aspiration ; réparation),
+                  FinisherClient.luau (écran Coups finals, testable) + FinisherView.luau (cartes, « Voir »),
+                  PackClient.luau (sacs madras gratuits, testable) + PackView.luau (ouverture animée),
+                  VfxConfig.luau (identifiants des textures d'effets générées ; vides = effets simples),
                   SeatAvatars.luau (vrais avatars assis autour de la table 3D, copies locales),
                   LakouScene.luau (décor « lakou le soir » : case créole, guirlande, cocotiers, lumière),
                   TableView.luau (interface 2D par-dessus la table), Board2D.luau / Board3D.luau (table 2D ou 3D,
@@ -62,11 +73,15 @@ src/
                   JewelClient.luau (écran Bijoux, testable sous Lune) + JewelView.luau (cartes et avancement)
 tools/
   generate_sounds.py (sons originaux du jeu, synthétisés : python tools/generate_sounds.py)
+  finisher_sounds.py (bandes-son des coups finals, longue et courte, calées sur FinisherCatalog)
+  generate_vfx.py    (textures d'effets : impact manga, traits de vitesse, fumée et flamme animées, kira, confetti)
+  animation_prompts.md (consignes pour générer les vraies animations des coups finals, moment par moment)
   generate_images.py (icône, vignettes, icônes des Game Passes ; motifs lus dans ClothCatalog : python tools/generate_images.py)
 assets/
-  sounds/         (11 WAV générés dont chatPop et tableBreak, à importer dans Roblox ; identifiants dans EffectsConfig.SOUND_IDS ;
+  sounds/         (11 WAV générés dont chatPop et tableBreak, + finishers/ : 18 bandes-son des coups finals, à importer dans Roblox ; identifiants dans EffectsConfig.SOUND_IDS ;
                    voix de la tchatche reportées : bulle + « pop » en attendant)
   images/         (PNG générés : icon, thumb_*, pass_<nappe> ; à importer sur create.roblox.com)
+  vfx/            (textures d'effets générées, à importer ; identifiants dans VfxConfig.TEXTURES)
 tests/
   rules.luau      (tests unitaires des règles)
   simulate.luau   (10 000 parties bot contre bot)
@@ -79,6 +94,8 @@ tests/
   shop.luau       (prix, achats serveur, nappes possédées, boutique client avec faux serveur)
   jewels.luau     (déblocage par les stats, bijou porté validé, visible à la table, écran Bijoux)
   studio.luau     (raccourcis de test Studio : F2 tout débloquer, F3 coup final)
+  finishers.luau  (catalogue, minutage, bandes-son, possession, écran Coups finals, sacs madras)
+  animation.luau  (moteur d'images clés ; Tonton Dunk : limites du corps, aucun à-coup, dunk calé, dix pas)
   lib/            (horloge virtuelle, hasard reproductible, chaînes réelles, projection caméra)
 
 ## Conventions Luau
@@ -152,12 +169,18 @@ Bijoux en or : ajoutés à la demande du propriétaire. Récompenses d'exploits 
 portés au poignet de la main 3D et vus par toute la table ; jamais vendus.
 Coup final et casse de table : ajoutés à la demande du propriétaire. Jauge sur le dernier domino qui fait gagner
 la partie ; jauge réussie = la table casse (purement visuel, vu par toute la table, jamais par un bot ni un appui long).
-HORS MVP (ne pas coder sauf demande explicite) : autres pouvoirs spéciaux (prévus après la sortie : exploits + boutique,
-toujours visuels), autres articles de boutique, pass VIP, classement Elo,
+Coups finals façon animé (fiche « finishers en style anime ») : 9 coups finals cosmétiques (Kout Tonnè gratuit, d'autres
+en pièces gagnées en jouant ou en Game Pass, Vaval et Soucougnan pendant le Carnaval). Version longue la 1re fois,
+courte ensuite, bouton « passer », effets réduits, 3 flashs/s max. Animés par code en attendant de vraies animations.
+Sacs madras (booster version A) : GRATUITS, gagnés en jouant (1 de bienvenue, puis 1 toutes les 3 parties), tirage au
+serveur, chances affichées. Jamais vendus (pas de boîte aléatoire payante). Booster version B : en réserve.
+HORS MVP (ne pas coder sauf demande explicite) : pouvoirs qui changent la partie (mode Pouvwa, après la sortie),
+autres articles de boutique, pass VIP, classement Elo,
 tournois, quêtes, salon élaboré, autres langues, musique dynamique.
 
 ## Raccourcis de test (Roblox Studio uniquement)
-F2 = stats de tous les bijoux + 1000 pièces ; F3 = coup final préparé (en partie, après le premier domino).
+F2 = stats de tous les bijoux + 1000 pièces ; F3 = coup final préparé (en partie, après le premier domino) ;
+F4 = galerie : joue le coup final suivant sur la table (en 3D, hors partie en cours).
 Le serveur n'écoute `StudioDebug` que si `RunService:IsStudio()` : inactif sur les vrais serveurs.
 
 ## Façon de travailler

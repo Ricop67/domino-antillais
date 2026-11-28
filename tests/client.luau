@@ -969,20 +969,6 @@ test("jauge réussie : seule façon de casser la table ; ratée : gros claquemen
 	assert(GameService.BOT_MAX_POWER < GameClient.BREAK_POWER, "un bot ne casse jamais la table")
 end)
 
-test(
-	"cinématique : impact après gros plan et ralenti, écran de fin encore lisible avant la partie suivante",
-	function()
-		expect(Finisher.BREAK_DELAY, Finisher.CLOSEUP_SECONDS + Finisher.SLAM_SECONDS, "impact")
-		assert(Finisher.BREAK_SECONDS > Finisher.BREAK_DELAY + 1, "on voit la table en morceaux")
-		local remaining = GameService.DEFAULT_SETTINGS.matchEndSeconds - Finisher.BREAK_SECONDS
-		assert(remaining >= 4, `écran de fin visible seulement {remaining} s`)
-		local natural = EffectsConfig.FLY_SECONDS + EffectsConfig.slam(1).slamSeconds
-		assert(math.abs(natural * Finisher.slowMotion(natural) - Finisher.SLAM_SECONDS) < 1e-9, "ralenti exact")
-		assert(Finisher.slowMotion(natural) > 1, "c'est bien un ralenti")
-		expect(Finisher.slowMotion(0), 1, "durée nulle")
-	end
-)
-
 test("coup final : seulement mon dernier domino qui me fait gagner la partie", function()
 	local h = newClientHarness()
 	h.client.onGameState(lastTileView({ 2, 0, 1 }))

@@ -63,6 +63,29 @@ EffectsConfig.SHAKE_PIXELS = table.freeze({
 	soft = 4,
 	off = 0,
 })
+-- Bandes-son des coups finals (générées : python tools/generate_sounds.py), une par version.
+-- Clés : « <id du coup final>_long » et « <id>_short » (FinisherCatalog). "" : rien n'est joué.
+EffectsConfig.FINISHER_SOUND_IDS = table.freeze({
+	kout_tonne_long = "",
+	kout_tonne_short = "",
+	ti_jean_long = "",
+	ti_jean_short = "",
+	tantie_pilon_long = "",
+	tantie_pilon_short = "",
+	la_ka_long = "",
+	la_ka_short = "",
+	pecheur_long = "",
+	pecheur_short = "",
+	tonton_dunk_long = "",
+	tonton_dunk_short = "",
+	capitaine_yole_long = "",
+	capitaine_yole_short = "",
+	soucougnan_long = "",
+	soucougnan_short = "",
+	vaval_long = "",
+	vaval_short = "",
+} :: { [string]: string })
+
 EffectsConfig.SHAKE_SECONDS = 0.18
 EffectsConfig.BREAK_SHAKE_SCALE = 4 -- casse de table : secousse bien plus forte...
 EffectsConfig.BREAK_SHAKE_SECONDS = 1.1 -- ... et bien plus longue

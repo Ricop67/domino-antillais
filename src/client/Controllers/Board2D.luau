@@ -39,12 +39,17 @@ export type BoardOptions = {
 	onTileLanded: (isMine: boolean, power: number) -> (),
 	-- centre à l'écran du panneau d'un adversaire (départ du vol en 2D)
 	getSeatPoint: (position: GameClient.SeatPosition) -> Vector2?,
+	-- coup final (3D) : début, impact (secousse), fin de la cinématique
+	onFinisher: ((event: "start" | "impact" | "end", isMine: boolean) -> ())?,
+	playFinisherSound: ((name: string) -> ())?, -- bande-son d'un coup final (« <id>_long » ou « <id>_short »)
 }
 
 export type Board = {
 	-- source = nil : simple remise à jour (pas d'animation ni de son)
 	render: (model: GameClient.DisplayModel, source: PlacementSource?) -> (),
 	applyShake: (dx: number, dy: number) -> (),
+	-- 3D seulement : joue un coup final en aperçu (bouton « Voir », galerie Studio) ; false si impossible
+	preview: ((finisherId: string, onDone: () -> ()) -> boolean)?,
 	destroy: () -> (),
 }
 

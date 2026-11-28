@@ -17,10 +17,10 @@ local ChainLayout = require(script.Parent.ChainLayout)
 local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
 local DominoTile = require(script.Parent.DominoTile)
 local EffectsConfig = require(script.Parent.EffectsConfig)
-local Finisher = require(script.Parent.Finisher)
-local FinisherCinematic = require(script.Parent.FinisherCinematic)
+local FinisherEngine = require(script.Parent.FinisherEngine)
 local GameClient = require(script.Parent.GameClient)
 local HandAnimator3D = require(script.Parent.HandAnimator3D)
+local FinisherCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FinisherCatalog"))
 local JewelCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("JewelCatalog"))
 local LakouScene = require(script.Parent.LakouScene)
 local MadrasBackground = require(script.Parent.MadrasBackground)
@@ -310,7 +310,6 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 	local basePlan: TableLayout3D.CameraPlan? = nil
 	local shakeOffset = CFrame.new()
 	local cinematicCamera: CFrame? = nil -- coup final : la cinématique tient la caméra
-	local stopCinematic: (() -> ())? = nil
 	local orbit = CameraOrbit.new()
 	local function updateCamera()
 		local viewport = camera.ViewportSize
@@ -636,12 +635,16 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		end
 	end
 
-	-- Casse de table (coup final réussi) : tout vole, puis réparation à la partie suivante.
-	local breakPending = false
-	local restoreBreak: (() -> ())? = nil
+	-- Coup final (FinisherEngine) : la cinématique du coup final choisi par le gagnant, la casse selon
+	-- son style, puis la reconstruction ; la table reste ainsi jusqu'à la partie suivante.
+	local finisherState: "playing" | "done" | nil = nil
+	local stopFinisher: (() -> ())? = nil
+	local broken: TableBreak3D.Broken? = nil
 	local destroyed = false
+	local baseFov = camera.FieldOfView
 	local SCENE_HIDDEN = { TableTop = true, Cloth = true, MatBorder = true, Mat = true }
-	local function breakTable()
+
+	local function breakTable(style: FinisherCatalog.BreakStyle): Model?
 		local hidden: { BasePart } = {}
 		local dropped: { BasePart } = {}
 		for _, child in folder:GetChildren() do
@@ -670,9 +673,9 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		leftHighlight.Enabled = false
 		rightHighlight.Enabled = false
 		local base = ClothCatalog.get(settings.get().cloth).base
-		restoreBreak = TableBreak3D.run({
+		local result = TableBreak3D.run({
+			style = style,
 			folder = folder,
-			screenGui = screenGui,
 			at = at,
 			tableSize = Vector3.new(size.width, size.thickness, size.depth),
 			wood = WOOD,
@@ -683,97 +686,173 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			dropped = dropped,
 			thrown = thrown,
 		})
+		broken = result
+		return result.proxy
 	end
 
-	-- Coup final : cinématique façon animé, bras au ralenti, puis casse (à Finisher.BREAK_DELAY).
-	local function startFinisher(
+	local function rebuildTable(animated: boolean)
+		local current = broken
+		broken = nil
+		if current then
+			current.restore(animated)
+		end
+	end
+
+	local function positionOfSeat(model: GameClient.DisplayModel, seat: number?): TableLayout3D.SeatPosition
+		if seat == model.mySeat then
+			return "bottom"
+		end
+		for _, opponent in model.opponents do
+			if opponent.seat == seat then
+				return opponent.position
+			end
+		end
+		return "top"
+	end
+
+	local lastModel: GameClient.DisplayModel? = nil
+	local previewDone: (() -> ())? = nil
+	local renderLatest: () -> () = function() end
+
+	local function playFinisher(
 		model: GameClient.DisplayModel,
-		entry: TileEntry,
-		source: Board2D.PlacementSource,
-		unit: number
+		entry: TileEntry?,
+		source: Board2D.PlacementSource?,
+		unit: number,
+		isPreview: boolean?
 	)
-		local position: TableLayout3D.SeatPosition = if source.isMine then "bottom" else source.seatPosition or "top"
+		finisherState = "playing"
+		local finisher = FinisherCatalog.get(model.breakFinisher)
+		local position = positionOfSeat(model, model.breakSeat)
+		local isMine = position == "bottom"
 		local winnerName = "TOI"
 		for _, opponent in model.opponents do
 			if opponent.seat == model.breakSeat then
 				winnerName = string.upper(opponent.name)
 			end
 		end
+		avatars.forceMineVisible(true)
 		local head, torso = avatars.focus(position)
 		local anchorX, anchorZ = TableLayout3D.seatAnchor(position)
-		local from = worldStart(source)
-		entry.body.CFrame = CFrame.new(from) -- dans la main, jusqu'au geste
-		avatars.forceMineVisible(true)
-		local stop = stopCinematic
-		if stop then
-			stop()
+		local seatPoint = at(anchorX, 0, anchorZ).Position
+		local center = at(0, 0, 0).Position
+		local from = if source then worldStart(source) else nil
+		if entry and from then
+			entry.body.CFrame = CFrame.new(from) -- dans la main, jusqu'au geste
 		end
-		stopCinematic = FinisherCinematic.play({
+		local onFinisher = options.onFinisher
+		if onFinisher then
+			onFinisher("start", isMine)
+		end
+		stopFinisher = FinisherEngine.play({
+			entry = finisher,
+			long = isPreview == true or model.breakLong, -- version choisie par le serveur (aperçu : longue)
+			reduced = not effectsOn(),
 			screenGui = screenGui,
 			folder = folder,
-			winnerName = winnerName,
-			head = head,
-			torso = torso,
-			seatPoint = at(anchorX, 0, anchorZ).Position,
-			tile = entry.rest.Position,
-			center = at(0, 0, 0).Position,
+			center = center,
+			floorY = at(0, floorY, 0).Position.Y,
+			tile = if entry then entry.rest.Position else center,
+			winner = {
+				name = winnerName,
+				isMine = isMine,
+				head = head,
+				torso = torso,
+				seatPoint = seatPoint,
+				facing = FinisherEngine.flat(center - seatPoint),
+				actor = avatars.actor(position),
+			},
+			dominoes = function(): { BasePart }
+				local list: { BasePart } = {}
+				for _, tile in tiles do
+					table.insert(list, tile.body)
+				end
+				return list
+			end,
+			placeFinalTile = function(seconds: number)
+				if entry == nil or source == nil or from == nil or destroyed or entry.body.Parent == nil then
+					return
+				end
+				local natural = EffectsConfig.FLY_SECONDS + EffectsConfig.slam(entry.power).slamSeconds
+				local jewelId = if source.isMine then settings.get().jewel else source.jewel
+				entry.flying = true
+				entry.token += 1
+				local token = entry.token
+				entry.cancelHand = HandAnimator3D.place({
+					parent = folder,
+					body = entry.body,
+					from = from,
+					rest = entry.rest,
+					power = entry.power,
+					color = skinColor(source.isMine, source.seatPosition),
+					unit = unit,
+					jewel = JewelCatalog.get(jewelId),
+					arm = avatars.armRig(position),
+					timeScale = math.max(seconds, 0.05) / natural,
+					onImpact = function()
+						if entry.token == token and entry.flying then
+							land(entry)
+						end
+					end,
+				})
+			end,
+			breakTable = breakTable,
+			rebuildTable = function()
+				rebuildTable(true)
+			end,
 			setCamera = function(cframe: CFrame?)
 				cinematicCamera = cframe
-				if cframe == nil then
-					avatars.forceMineVisible(false)
+			end,
+			setFieldOfView = function(fov: number?)
+				camera.FieldOfView = fov or baseFov
+			end,
+			playSound = function(name: string)
+				local play = options.playFinisherSound
+				if play then
+					play(name)
+				end
+			end,
+			onImpact = function()
+				if onFinisher then
+					onFinisher("impact", isMine)
+				end
+			end,
+			onFinished = function(_skipped: boolean)
+				stopFinisher = nil
+				avatars.forceMineVisible(false)
+				if onFinisher then
+					onFinisher("end", isMine)
+				end
+				if isPreview then
+					-- aperçu : la table et la partie reprennent exactement comme avant
+					finisherState = nil
+					local done = previewDone
+					previewDone = nil
+					renderLatest()
+					if done then
+						done()
+					end
+				else
+					finisherState = "done"
 				end
 			end,
 		})
-		task.delay(Finisher.CLOSEUP_SECONDS, function()
-			if destroyed or entry.body.Parent == nil then
-				return -- table quittée, ou domino déjà emporté
-			end
-			local natural = EffectsConfig.FLY_SECONDS + EffectsConfig.slam(entry.power).slamSeconds
-			local jewelId = if source.isMine then settings.get().jewel else source.jewel
-			entry.flying = true
-			entry.token += 1
-			local token = entry.token
-			entry.cancelHand = HandAnimator3D.place({
-				parent = folder,
-				body = entry.body,
-				from = from,
-				rest = entry.rest,
-				power = entry.power,
-				color = skinColor(source.isMine, source.seatPosition),
-				unit = unit,
-				jewel = JewelCatalog.get(jewelId),
-				arm = avatars.armRig(position),
-				timeScale = Finisher.slowMotion(natural),
-				onImpact = function()
-					if entry.token == token and entry.flying then
-						land(entry)
-					end
-				end,
-			})
-		end)
 	end
 
 	local function render(model: GameClient.DisplayModel, source: Board2D.PlacementSource?)
+		lastModel = model
 		if model.tableBreak then
-			if not breakPending and restoreBreak == nil and effectsOn() then
-				breakPending = true
-				task.delay(Finisher.BREAK_DELAY, function()
-					if breakPending and not destroyed then
-						breakPending = false
-						breakTable()
-					end
-				end)
+			if finisherState ~= nil then
+				return -- coup final en cours ou joué : la table reste ainsi jusqu'à la partie suivante
 			end
-			if restoreBreak then
-				return -- table en morceaux : rien à replacer jusqu'à la partie suivante
+		elseif finisherState ~= nil then
+			local stop = stopFinisher
+			stopFinisher = nil
+			if stop then
+				stop()
 			end
-		else
-			breakPending = false
-			local restore = restoreBreak
-			if restore then
-				restoreBreak = nil
-				restore()
-			end
+			rebuildTable(false)
+			finisherState = nil
 		end
 
 		renderRows(model)
@@ -840,8 +919,8 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 					token = 0,
 				}
 				tiles[tile.tileId] = created
-				if tile.tileId == placedId and source and model.tableBreak and effectsOn() then
-					startFinisher(model, created, source, chain3d.unit)
+				if tile.tileId == placedId and source and model.tableBreak then
+					playFinisher(model, created, source, chain3d.unit)
 				elseif tile.tileId == placedId and source then
 					if effectsOn() then
 						-- mon bijou : celui des réglages (tout de suite) ; adversaire : celui envoyé par le serveur
@@ -870,6 +949,12 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			end
 		end
 
+		-- reprise en pleine fin de partie (sans domino qui arrive) : le coup final se joue quand même
+		if model.tableBreak and finisherState == nil then
+			playFinisher(model, nil, nil, chain3d.unit)
+			return
+		end
+
 		-- choix du côté : contours sur les deux bouts de la chaîne
 		local choosing = model.sideChoice ~= nil and #model.chain > 1
 		local first, last = model.chain[1], model.chain[#model.chain]
@@ -879,6 +964,42 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		leftHighlight.Enabled = leftEntry ~= nil
 		rightHighlight.Adornee = if rightEntry then rightEntry.body else nil
 		rightHighlight.Enabled = rightEntry ~= nil
+	end
+
+	renderLatest = function()
+		local model = lastModel
+		if model and not destroyed then
+			if model.mySeat <= 0 then
+				avatars.sync({}) -- aperçu depuis le menu : mon avatar repart
+			end
+			render(model, nil)
+		end
+	end
+
+	-- Aperçu d'un coup final (bouton « Voir », galerie F4 dans Studio) : jamais en pleine partie.
+	local function preview(finisherId: string, onDone: () -> ()): boolean
+		local model = lastModel
+		if finisherState ~= nil or destroyed or (model ~= nil and model.phase == "Playing") then
+			return false
+		end
+		local fake: GameClient.DisplayModel = if model then table.clone(model) else { opponents = {} } :: any
+		if (fake.mySeat or 0) <= 0 then
+			fake.mySeat = 1
+			avatars.sync({ { position = "bottom", seat = 1, userId = Players.LocalPlayer.UserId } })
+		end
+		fake.breakSeat = fake.mySeat
+		fake.breakFinisher = finisherId
+		fake.tableBreak = true
+		previewDone = onDone
+		finisherState = "playing"
+		task.spawn(function()
+			RunService.Heartbeat:Wait() -- l'avatar a le temps de s'asseoir
+			RunService.Heartbeat:Wait()
+			if not destroyed then
+				playFinisher(fake, nil, nil, 0.5, true)
+			end
+		end)
+		return true
 	end
 
 	local function destroy()
@@ -892,16 +1013,13 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			stopTween(entry)
 		end
 		destroyed = true
-		local stop = stopCinematic
-		stopCinematic = nil
+		local stop = stopFinisher
+		stopFinisher = nil
 		if stop then
 			stop()
 		end
-		local restore = restoreBreak
-		restoreBreak = nil
-		if restore then
-			restore()
-		end
+		rebuildTable(false)
+		camera.FieldOfView = baseFov
 		avatars.destroy()
 		lakou.destroy()
 		folder:Destroy()
@@ -910,6 +1028,7 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 
 	return {
 		render = render,
+		preview = preview,
 		-- en 3D, c'est la caméra qui tremble
 		applyShake = function(dx: number, dy: number)
 			shakeOffset = CFrame.new(dx * SHAKE_STUDS_PER_PIXEL, -dy * SHAKE_STUDS_PER_PIXEL, 0)

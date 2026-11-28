@@ -15,6 +15,7 @@ export type SettingsValues = {
 	tutorialSeen: boolean,
 	cloth: string,
 	jewel: string,
+	finisher: string,
 }
 
 export type Stats = {
@@ -31,6 +32,8 @@ export type PublicData = {
 	stats: Stats,
 	settings: SettingsValues,
 	ownedCloths: { [string]: boolean }?, -- nappes débloquées (absent sur un vieux serveur)
+	ownedFinishers: { [string]: boolean }?, -- coups finals débloqués
+	packs: number?, -- sacs madras à ouvrir
 	gained: number?,
 }
 
@@ -43,6 +46,7 @@ export type SettingsApi = {
 	setTutorialSeen: (seen: boolean) -> (),
 	setCloth: (clothId: string) -> (),
 	setJewel: (jewelId: string) -> (),
+	setFinisher: (finisherId: string) -> (),
 	onChanged: (callback: (values: SettingsValues) -> ()) -> () -> (),
 }
 
@@ -60,6 +64,7 @@ export type PlayerDataClient = {
 	isLoaded: () -> boolean,
 	getOwnedCloths: () -> { [string]: boolean },
 	getStats: () -> Stats?, -- nil avant le chargement
+	getOwnedFinishers: () -> { [string]: boolean },
 }
 
 local PlayerDataClient = {}
@@ -128,6 +133,9 @@ function PlayerDataClient.new(deps: Deps): PlayerDataClient
 			if typeof(saved.jewel) == "string" then
 				settings.setJewel(saved.jewel)
 			end
+			if typeof(saved.finisher) == "string" then
+				settings.setFinisher(saved.finisher)
+			end
 			applying = false
 		end
 		local gained = newData.gained
@@ -144,6 +152,12 @@ function PlayerDataClient.new(deps: Deps): PlayerDataClient
 	-- Nappes possédées (copie) ; vide avant le chargement.
 	function client.getOwnedCloths(): { [string]: boolean }
 		local owned = if data then data.ownedCloths else nil
+		return if owned then table.clone(owned) else {}
+	end
+
+	-- Coups finals possédés (copie) ; vide avant le chargement.
+	function client.getOwnedFinishers(): { [string]: boolean }
+		local owned = if data then data.ownedFinishers else nil
 		return if owned then table.clone(owned) else {}
 	end
 

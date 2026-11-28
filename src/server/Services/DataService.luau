@@ -7,6 +7,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local ClothCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("ClothCatalog"))
+local FinisherCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("FinisherCatalog"))
 local JewelCatalog = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("JewelCatalog"))
 local PlayerStats = require(script.Parent.Parent.PlayerStats)
 local ProfileStore = require(script.Parent.Parent.Packages.ProfileStore)
@@ -14,6 +15,7 @@ local ProfileStore = require(script.Parent.Parent.Packages.ProfileStore)
 local STORE_NAME = "PlayerData_v1"
 local SETTINGS_MIN_INTERVAL = 0.5 -- secondes entre deux sauvegardes de réglages d'un même joueur
 local SHOP_MIN_INTERVAL = 0.5 -- secondes entre deux achats d'un même joueur
+local PACK_MIN_INTERVAL = 1 -- secondes entre deux ouvertures de sac
 
 export type OnData = (player: Player, data: PlayerStats.PublicData) -> ()
 
@@ -23,6 +25,8 @@ local store = ProfileStore.New(STORE_NAME, PlayerStats.template())
 local profiles: { [Player]: any } = {}
 local lastSettingsSave: { [Player]: number } = {}
 local lastShopRequest: { [Player]: number } = {}
+local lastPackRequest: { [Player]: number } = {}
+local random = Random.new()
 local onData: OnData = function(_player: Player, _data: PlayerStats.PublicData) end
 
 local function profileKey(userId: number): string
@@ -49,6 +53,7 @@ local function loadProfile(player: Player)
 		profiles[player] = nil
 		lastSettingsSave[player] = nil
 		lastShopRequest[player] = nil
+		lastPackRequest[player] = nil
 		if player.Parent == Players then
 			player:Kick("Ta partie a été ouverte sur un autre serveur. Reconnecte-toi.")
 		end
@@ -112,7 +117,12 @@ function DataService.saveSettings(player: Player, payload: any): boolean
 	if last and now - last < SETTINGS_MIN_INTERVAL then
 		return false
 	end
-	local settings = PlayerStats.validateSettings(payload, data.ownedCloths, JewelCatalog.unlockedSet(data.stats))
+	local settings = PlayerStats.validateSettings(
+		payload,
+		data.ownedCloths,
+		JewelCatalog.unlockedSet(data.stats),
+		data.ownedFinishers
+	)
 	if settings == nil then
 		return false
 	end
@@ -121,14 +131,16 @@ function DataService.saveSettings(player: Player, payload: any): boolean
 	return true
 end
 
--- Achat en pièces : { clothId: string }. Requête invalide ou trop rapprochée ignorée sans erreur.
+-- Achat en pièces : { clothId: string } ou { finisherId: string }.
+-- Requête invalide ou trop rapprochée ignorée sans erreur.
 function DataService.buyCloth(player: Player, payload: any): PlayerStats.BuyResult?
 	local data = activeData(player)
 	if data == nil or typeof(payload) ~= "table" then
 		return nil
 	end
 	local clothId = rawget(payload, "clothId")
-	if typeof(clothId) ~= "string" then
+	local finisherId = rawget(payload, "finisherId")
+	if typeof(clothId) ~= "string" and typeof(finisherId) ~= "string" then
 		return nil
 	end
 	local now = os.clock()
@@ -137,7 +149,14 @@ function DataService.buyCloth(player: Player, payload: any): PlayerStats.BuyResu
 		return nil
 	end
 	lastShopRequest[player] = now
-	local result = PlayerStats.buyWithCoins(data, ClothCatalog.BY_ID[clothId])
+	local result: PlayerStats.BuyResult
+	if typeof(finisherId) == "string" then
+		local entry = FinisherCatalog.BY_ID[finisherId]
+		local onSale = entry ~= nil and FinisherCatalog.isOnSale(entry, os.time())
+		result = PlayerStats.buyFinisher(data, entry, onSale)
+	else
+		result = PlayerStats.buyWithCoins(data, ClothCatalog.BY_ID[clothId])
+	end
 	if result == "ok" then
 		onData(player, PlayerStats.publicView(data))
 	end
@@ -156,6 +175,38 @@ function DataService.grantCloth(player: Player, clothId: string): boolean
 	return true
 end
 
+-- Ouvre un sac madras (gratuit, gagné en jouant) ; le tirage se fait ici, jamais chez le client.
+function DataService.openPack(player: Player): { PlayerStats.PackReward }?
+	local data = activeData(player)
+	if data == nil then
+		return nil
+	end
+	local now = os.clock()
+	local last = lastPackRequest[player]
+	if last and now - last < PACK_MIN_INTERVAL then
+		return nil
+	end
+	lastPackRequest[player] = now
+	local pool: PlayerStats.PackPool = { cloths = {}, finishers = {} }
+	for _, cloth in ClothCatalog.LIST do
+		if cloth.price.kind == "coins" then
+			table.insert(pool.cloths, cloth.id)
+		end
+	end
+	for _, entry in FinisherCatalog.LIST do
+		if entry.price.kind == "coins" then
+			table.insert(pool.finishers, entry.id)
+		end
+	end
+	local rewards = PlayerStats.openPack(data, pool, function(min: number, max: number): number
+		return random:NextInteger(min, max)
+	end)
+	if rewards then
+		onData(player, PlayerStats.publicView(data))
+	end
+	return rewards
+end
+
 -- STUDIO UNIQUEMENT (branché par Main.server si RunService:IsStudio()) : tous les bijoux et des pièces.
 DataService.STUDIO_COINS = 1000
 function DataService.debugBoost(player: Player): boolean
@@ -170,6 +221,32 @@ function DataService.debugBoost(player: Player): boolean
 	PlayerStats.studioBoost(data, goals, DataService.STUDIO_COINS)
 	onData(player, PlayerStats.publicView(data))
 	return true
+end
+
+-- Coup final acheté en Robux (Game Pass vérifié par ShopService). Renvoie true si le profil est chargé.
+function DataService.grantFinisher(player: Player, finisherId: string): boolean
+	local data = activeData(player)
+	if data == nil or not FinisherCatalog.isValid(finisherId) then
+		return false
+	end
+	if PlayerStats.grantFinisher(data, finisherId) then
+		onData(player, PlayerStats.publicView(data))
+	end
+	return true
+end
+
+-- Coup final choisi par un joueur (vu par toute la table) ; celui par défaut s'il n'est plus valide.
+function DataService.getFinisher(userId: number): string?
+	local player = Players:GetPlayerByUserId(userId)
+	local data = if player then activeData(player) else nil
+	if data == nil then
+		return nil
+	end
+	local id = data.settings.finisher
+	if FinisherCatalog.isValid(id) and data.ownedFinishers[id] then
+		return id
+	end
+	return FinisherCatalog.DEFAULT_ID
 end
 
 -- Bijou porté par un joueur (vu par toute la table) ; nil si aucun ou s'il n'est plus valide.

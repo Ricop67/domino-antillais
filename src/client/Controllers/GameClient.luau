@@ -56,6 +56,7 @@ export type SeatView = {
 	score: number,
 	jewel: string?, -- bijou en or porté (visuel)
 	userId: number?, -- humain : son avatar Roblox ; nil pour un bot
+	finisher: string?, -- coup final choisi (visuel)
 }
 
 export type ClientView = {
@@ -75,6 +76,7 @@ export type ClientView = {
 	lastAction: HistoryEntry?,
 	lastPower: number?, -- force de frappe du dernier domino posé (0 à 1)
 	winsToMatch: number?, -- manches pour gagner la partie
+	finisherVersion: string?, -- coup final : « long » ou « short » (choisi par le serveur)
 	roundNumber: number,
 	roundResult: RoundResult?,
 	matchResult: MatchResult?,
@@ -166,6 +168,8 @@ export type DisplayModel = {
 	-- la partie s'est finie sur un coup final réussi : la table casse (animation chez tout le monde)
 	tableBreak: boolean,
 	breakSeat: number?, -- qui l'a cassée
+	breakFinisher: string?, -- son coup final (FinisherCatalog) ; nil : celui par défaut
+	breakLong: boolean, -- version longue (quelqu'un le voit pour la 1re fois), choisie par le serveur
 }
 
 export type PlayPayload = {
@@ -383,6 +387,8 @@ local function emptyModel(): DisplayModel
 		finisher = false,
 		tableBreak = false,
 		breakSeat = nil,
+		breakFinisher = nil,
+		breakLong = false,
 	}
 end
 
@@ -504,6 +510,8 @@ function GameClient.new(deps: Deps): GameClient
 			finisher = finisher,
 			tableBreak = breakSeat ~= nil,
 			breakSeat = breakSeat,
+			breakFinisher = if breakSeat and v.seats[breakSeat] then v.seats[breakSeat].finisher else nil,
+			breakLong = breakSeat ~= nil and v.finisherVersion == "long",
 		}
 	end
 

@@ -8,6 +8,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
+local AvatarActor = require(script.Parent.AvatarActor)
+local JointPose = require(script.Parent.JointPose)
 local TableLayout3D = require(script.Parent.TableLayout3D)
 
 export type SeatInfo = {
@@ -39,6 +41,8 @@ export type SeatAvatars = {
 	focus: (position: TableLayout3D.SeatPosition) -> (Vector3?, Vector3?),
 	-- force l'affichage de mon avatar (cinématique), quelle que soit la caméra
 	forceMineVisible: (forced: boolean) -> (),
+	-- l'avatar assis à cette place, prêt à jouer un coup final (nil : pas d'avatar R15)
+	actor: (position: TableLayout3D.SeatPosition) -> AvatarActor.Actor?,
 	destroy: () -> (),
 }
 
@@ -62,10 +66,10 @@ local LEAN_SECONDS = 0.25
 local ARM_PARTS = { "RightUpperArm", "RightLowerArm", "RightHand" }
 
 -- Tourne une articulation vers l'avant autour de l'axe X de la pièce parente (R15 et R6).
+-- (Motor6D ou AnimationConstraint : voir JointPose ; la position debout est mémorisée pour les coups finals)
 local function bend(joint: Instance?, degrees: number)
-	if joint and joint:IsA("Motor6D") then
-		local c0 = joint.C0
-		joint.C0 = CFrame.new(c0.Position) * CFrame.Angles(math.rad(degrees), 0, 0) * c0.Rotation
+	if joint and JointPose.isJoint(joint) then
+		JointPose.set(joint, Vector3.new(degrees, 0, 0))
 	end
 end
 
@@ -114,6 +118,22 @@ local function prepare(source: Model): Model?
 			descendant.CanTouch = false
 			descendant.Massless = true
 		end
+	end
+	-- articulations prêtes à être animées par code (anciennes Motor6D ou nouvelles AnimationConstraint)
+	local counts = JointPose.prepare(copy)
+	if RunService:IsStudio() then
+		print(`[Avatars] {source.Name} : {counts.motors} Motor6D, {counts.constraints} AnimationConstraint`)
+	end
+	if counts.constraints > 0 then
+		-- nouvelles articulations : l'animateur de Roblox réécrirait leur Transform à chaque image
+		for _, descendant in copy:GetDescendants() do
+			if descendant:IsA("Animator") then
+				descendant:Destroy()
+			end
+		end
+	end
+	if counts.motors + counts.constraints == 0 then
+		warn(`[Avatars] {source.Name} : aucune articulation trouvée, l'avatar ne pourra pas bouger`)
 	end
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
@@ -326,15 +346,14 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 			or handPart == nil
 			or not handPart:IsA("BasePart")
 			or shoulderJoint == nil
-			or not shoulderJoint:IsA("Motor6D")
+			or not JointPose.isJoint(shoulderJoint)
 		then
 			return nil -- avatar R6 ou incomplet : la main seule fera l'affaire
 		end
 		local torso: BasePart = upperTorso
 		local hand: BasePart = handPart
-		local joint: Motor6D = shoulderJoint
-		local waistJoint: Motor6D? = if waist and waist:IsA("Motor6D") then waist else nil
-		local restWaist = if waistJoint then waistJoint.C0 else CFrame.new()
+		local joint: Instance = shoulderJoint
+		local waistJoint: Instance? = if waist and JointPose.isJoint(waist) then waist else nil
 		local lean = Instance.new("NumberValue")
 		local leanConnection: RBXScriptConnection? = nil
 		local saved: { [BasePart]: number } = {}
@@ -346,9 +365,7 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 			end
 			if leanConnection == nil then
 				leanConnection = lean.Changed:Connect(function(value: number)
-					current.C0 = CFrame.new(restWaist.Position)
-						* CFrame.Angles(math.rad(value), 0, 0)
-						* restWaist.Rotation
+					JointPose.set(current, Vector3.new(value, 0, 0))
 				end)
 			end
 			TweenService:Create(lean, TweenInfo.new(LEAN_SECONDS, Enum.EasingStyle.Quad), { Value = target }):Play()
@@ -356,7 +373,7 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 
 		return {
 			shoulder = function(): Vector3
-				return (torso.CFrame * joint.C0).Position
+				return JointPose.pivot(joint) or torso.Position
 			end,
 			hand = function(): Vector3
 				return hand.Position
@@ -405,6 +422,14 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 			entry.model.Parent = if visible then folder else nil
 			entry.stool.Transparency = if visible then 0 else 1
 		end
+	end
+
+	function avatars.actor(position: TableLayout3D.SeatPosition): AvatarActor.Actor?
+		local entry = entries[position]
+		if entry == nil or entry.model.Parent == nil then
+			return nil
+		end
+		return AvatarActor.new(entry.model, at(0, floorY, 0).Position.Y)
 	end
 
 	function avatars.destroy()
