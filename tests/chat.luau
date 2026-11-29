@@ -132,7 +132,7 @@ test("la bulle va aux humains connectés de la table, pas aux autres tables ni a
 		createTable = function(options)
 			return GameService.new({
 				tableId = options.tableId,
-				config = RulesConfig.get(),
+				config = RulesConfig.get("Martinique"),
 				deck = TileDefs.createDeck(6),
 				rulesEngine = RulesEngine,
 				botAI = BotAI,
@@ -167,6 +167,48 @@ test("la bulle va aux humains connectés de la table, pas aux autres tables ni a
 	expect(table.concat(reached, ","), "1,2", "joueurs 1 et 2 seulement")
 	expect(gameTable.getSeatOf(2) ~= nil, true, "siège de l'auteur connu")
 	expect(lobby.getTable(4) ~= gameTable, true, "le joueur 4 est à une autre table")
+end)
+
+print("Regards (tête qui tourne)")
+
+test("regard : validé, borné comme un cou, arrondi, 8 par seconde au plus, seulement pour un joueur assis", function()
+	local clock = VirtualClock.new()
+	local gameTable = GameService.new({
+		tableId = "T1",
+		config = RulesConfig.get("Martinique"),
+		deck = TileDefs.createDeck(6),
+		rulesEngine = RulesEngine,
+		botAI = BotAI,
+		botLevel = "normal",
+		rng = makeRng(4),
+		now = clock.now,
+		schedule = clock.schedule,
+		send = function() end,
+	})
+	gameTable.addPlayer({ userId = 1 }, 1, "Moi")
+	local seat = assert(gameTable.getSeatOf(1), "assis")
+	local update = assert(gameTable.handleLook(1, { yaw = 30.4, pitch = -12.6 }), "accepté")
+	expect(update.seat, seat, "siège")
+	expect(update.yaw, 30, "arrondi")
+	expect(update.pitch, -13, "arrondi")
+	local wild = assert(gameTable.handleLook(1, { yaw = 999, pitch = -999 }), "borné")
+	expect(wild.yaw, GameService.LOOK_YAW_LIMIT, "pas plus loin qu'un cou")
+	expect(wild.pitch, -GameService.LOOK_PITCH_LIMIT, "pas plus bas")
+	for _, bad in
+		{ nil, "haut", { yaw = 0 / 0, pitch = 0 }, { yaw = math.huge, pitch = 0 }, { yaw = "1", pitch = 2 } } :: { any }
+	do
+		expect(gameTable.handleLook(1, bad), nil, "refusé")
+	end
+	expect(gameTable.handleLook(99, { yaw = 1, pitch = 1 }), nil, "pas à cette table")
+	local accepted = 2 -- déjà deux dans la même seconde
+	for _ = 1, 20 do
+		if gameTable.handleLook(1, { yaw = 5, pitch = 5 }) then
+			accepted += 1
+		end
+	end
+	expect(accepted, GameService.LOOK_MAX_PER_SECOND, "8 par seconde au plus")
+	clock.advance(1.01)
+	expect(gameTable.handleLook(1, { yaw = 5, pitch = 5 }) ~= nil, true, "de nouveau possible")
 end)
 
 print(`\n{passed} réussis, {failed} échoués`)

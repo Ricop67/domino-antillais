@@ -126,6 +126,9 @@ view = TableView.new(playerGui, {
 	onTileLanded = effects.onTileLanded,
 	onTableBreak = effects.onTableBreak,
 	playFinisherSound = effects.playFinisher,
+	sendLook = function(yaw: number, pitch: number)
+		Remotes.Look:FireServer({ yaw = yaw, pitch = pitch })
+	end,
 })
 effects.setShakeApplier(view.applyShake)
 
@@ -338,6 +341,17 @@ Remotes.ChatBubble.OnClientEvent:Connect(function(message: any)
 	end
 	view.showChatBubble(seat, phrase.text, QuickChat.BUBBLE_SECONDS)
 	effects.onChat(phrase.id, seat == client.getModel().mySeat)
+end)
+
+-- Tête qui tourne : où regardent les autres joueurs de ma table (le serveur a validé et borné).
+Remotes.LookState.OnClientEvent:Connect(function(message: any)
+	if typeof(message) ~= "table" then
+		return
+	end
+	local seat, yaw, pitch = message.seat, message.yaw, message.pitch
+	if typeof(seat) == "number" and typeof(yaw) == "number" and typeof(pitch) == "number" then
+		view.applyLook(seat, yaw, pitch)
+	end
 end)
 
 Remotes.LobbyState.OnClientEvent:Connect(function(state: LobbyClient.LobbyState)

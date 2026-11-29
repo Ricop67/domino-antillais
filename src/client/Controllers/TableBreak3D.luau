@@ -247,8 +247,8 @@ function TableBreak3D.run(params: Params): Broken
 	if style == "launch" or style == "sink" or style == "vacuum" then
 		proxy = proxyOf(effects, params)
 		for _, part in params.dropped do
-			if string.sub(part.Name, 1, 9) == "ClothSide" then
-				hide(part) -- les pans de nappe partent avec le plateau
+			if part.Name ~= "Leg" then
+				hide(part) -- rebord, supports, cahier : partis avec le plateau ; les pieds restent
 			end
 		end
 	elseif style == "confetti" then

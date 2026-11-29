@@ -42,6 +42,7 @@ export type BoardOptions = {
 	-- coup final (3D) : début, impact (secousse), fin de la cinématique
 	onFinisher: ((event: "start" | "impact" | "end", isMine: boolean) -> ())?,
 	playFinisherSound: ((name: string) -> ())?, -- bande-son d'un coup final (« <id>_long » ou « <id>_short »)
+	sendLook: ((yaw: number, pitch: number) -> ())?, -- 3D : où je regarde (degrés), pour les autres joueurs
 }
 
 export type Board = {
@@ -50,6 +51,8 @@ export type Board = {
 	applyShake: (dx: number, dy: number) -> (),
 	-- 3D seulement : joue un coup final en aperçu (bouton « Voir », galerie Studio) ; false si impossible
 	preview: ((finisherId: string, onDone: () -> ()) -> boolean)?,
+	-- 3D seulement : un autre joueur tourne la tête (siège côté serveur, degrés)
+	applyLook: ((seat: number, yaw: number, pitch: number) -> ())?,
 	destroy: () -> (),
 }
 

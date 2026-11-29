@@ -53,6 +53,7 @@ export type Options = {
 	-- coup final réussi : la table casse ; withSound = false quand la bande-son du coup final joue déjà
 	onTableBreak: (isMine: boolean, withSound: boolean) -> (),
 	playFinisherSound: (name: string) -> (),
+	sendLook: (yaw: number, pitch: number) -> (), -- où je regarde (table 3D), envoyé au serveur
 }
 
 export type TableView = {
@@ -64,6 +65,8 @@ export type TableView = {
 	hud: Frame, -- cadre de l'interface de jeu (pour y ajouter des boutons)
 	-- joue un coup final en aperçu sur la table 3D ; false si impossible (2D, partie en cours…)
 	previewFinisher: (finisherId: string, onDone: () -> ()) -> boolean,
+	-- un autre joueur de la table tourne la tête (siège côté serveur, degrés)
+	applyLook: (seat: number, yaw: number, pitch: number) -> (),
 }
 
 type SeatPanel = {
@@ -623,6 +626,7 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 		settings = settings,
 		onTileLanded = options.onTileLanded,
 		playFinisherSound = options.playFinisherSound,
+		sendLook = options.sendLook,
 		onFinisher = function(event: "start" | "impact" | "end", isMine: boolean)
 			if event == "start" then
 				finisherActive = true
@@ -854,6 +858,12 @@ function TableView.new(playerGui: PlayerGui, actions: Actions, options: Options)
 				return false
 			end
 			return play(finisherId, onDone)
+		end,
+		applyLook = function(seat: number, yaw: number, pitch: number)
+			local apply = board.applyLook
+			if apply then
+				apply(seat, yaw, pitch)
+			end
 		end,
 		showChatBubble = showChatBubble,
 		hud = content,

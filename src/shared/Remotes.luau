@@ -13,6 +13,8 @@
 --   ChatBubble    serveur -> client : { seat: number, phraseId: string } (joueurs de la même table)
 --   ShopRequest   client -> serveur : { clothId: string } ou { finisherId: string } (achat en pièces ;
 --                                     Robux = Game Pass, vu par le serveur)
+--   Look          client -> serveur : { yaw: number, pitch: number } (degrés : où je regarde, tête qui tourne)
+--   LookState     serveur -> client : { seat: number, yaw: number, pitch: number } (les autres de la table)
 --   PackRequest   client -> serveur : aucun argument (ouvrir un sac madras gagné en jouant)
 --   PackResult    serveur -> client : { rewards: { { rarity, kind, id?, amount } } } (tirage du serveur)
 --   StudioDebug   client -> serveur : { action: "boost" | "finisher" } ; écouté UNIQUEMENT dans Studio
@@ -37,6 +39,8 @@ local EVENT_NAMES = {
 	"StudioDebugResult",
 	"PackRequest",
 	"PackResult",
+	"Look",
+	"LookState",
 }
 
 export type PlayRequest = {
@@ -59,6 +63,8 @@ export type Remotes = {
 	StudioDebugResult: RemoteEvent,
 	PackRequest: RemoteEvent,
 	PackResult: RemoteEvent,
+	Look: RemoteEvent,
+	LookState: RemoteEvent,
 }
 
 local function createFolder(): Instance
@@ -99,6 +105,8 @@ local remotes: Remotes = {
 	StudioDebugResult = getEvent("StudioDebugResult"),
 	PackRequest = getEvent("PackRequest"),
 	PackResult = getEvent("PackResult"),
+	Look = getEvent("Look"),
+	LookState = getEvent("LookState"),
 }
 
 return remotes

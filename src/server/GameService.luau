@@ -197,6 +197,9 @@ export type Deps = {
 	finisherPlan: ((finisherId: string?, viewers: { number }) -> (string, number))?,
 }
 
+-- Regard d'un joueur (tête qui tourne), en degrés, à renvoyer aux autres joueurs de la table.
+export type LookUpdate = { seat: number, yaw: number, pitch: number }
+
 export type GameTable = {
 	addPlayer: (player: PlayerHandle, userId: number, name: string) -> boolean,
 	-- permanent = départ volontaire : un bot prend la place sans la réserver
@@ -214,6 +217,8 @@ export type GameTable = {
 	forEachHuman: (callback: (player: PlayerHandle, seat: number) -> ()) -> (),
 	-- serveur et tests uniquement : contient toutes les mains
 	getState: () -> TableState?,
+	-- regard envoyé par un client (non fiable) : validé, borné, limité ; nil si refusé
+	handleLook: (userId: number, payload: any) -> LookUpdate?,
 	-- STUDIO UNIQUEMENT (Main.server ne le branche que si RunService:IsStudio()) :
 	-- donne au joueur un seul domino jouable et le score qui fait gagner la partie, et lui passe la main
 	debugFinisher: (userId: number) -> boolean,
@@ -249,6 +254,9 @@ end
 -- Force de frappe : purement visuelle (animation, son, secousse), jamais utilisée par les règles.
 GameService.DEFAULT_POWER = 0.5
 GameService.BOT_MAX_POWER = 0.9
+GameService.LOOK_MAX_PER_SECOND = 8
+GameService.LOOK_YAW_LIMIT = 105 -- degrés, comme la caméra (CameraOrbit.MAX_YAW)
+GameService.LOOK_PITCH_LIMIT = 40
 GameService.BREAK_POWER = 0.95 -- = GameClient.BREAK_POWER : coup final réussi, la table casse
 
 local function clampPower(value: any): number
@@ -332,6 +340,7 @@ function GameService.new(deps: Deps): GameTable
 	end
 	local timers: { [string]: () -> () } = {}
 	local requestLog: { [number]: { number } } = {}
+	local lookLog: { [number]: { number } } = {}
 	local botCounter = 0
 
 	-- Timers nommés : en relancer un annule le précédent.
@@ -814,6 +823,38 @@ function GameService.new(deps: Deps): GameTable
 		end
 		performMove(move, power)
 		return true
+	end
+
+	function gameTable.handleLook(userId: number, payload: any): LookUpdate?
+		local seat = seatOf(userId)
+		if seat == nil or typeof(payload) ~= "table" then
+			return nil
+		end
+		local yaw, pitch = rawget(payload, "yaw"), rawget(payload, "pitch")
+		local function finite(value: any): boolean
+			return typeof(value) == "number" and value == value and value ~= math.huge and value ~= -math.huge
+		end
+		if not finite(yaw) or not finite(pitch) then
+			return nil
+		end
+		local now = deps.now()
+		local recent: { number } = {}
+		for _, t in lookLog[userId] or {} do
+			if now - t < 1 then
+				table.insert(recent, t)
+			end
+		end
+		if #recent >= GameService.LOOK_MAX_PER_SECOND then
+			lookLog[userId] = recent
+			return nil
+		end
+		table.insert(recent, now)
+		lookLog[userId] = recent
+		return {
+			seat = seat,
+			yaw = math.round(math.clamp(yaw, -GameService.LOOK_YAW_LIMIT, GameService.LOOK_YAW_LIMIT)),
+			pitch = math.round(math.clamp(pitch, -GameService.LOOK_PITCH_LIMIT, GameService.LOOK_PITCH_LIMIT)),
+		}
 	end
 
 	function gameTable.handlePass(userId: number, payload: any): boolean

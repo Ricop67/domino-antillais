@@ -164,6 +164,20 @@ Remotes.PackRequest.OnServerEvent:Connect(function(player: Player, payload: any)
 	end
 end)
 
+-- Regards (tête qui tourne) : validés par la table, renvoyés aux autres joueurs de la même table.
+Remotes.Look.OnServerEvent:Connect(function(player: Player, payload: any)
+	local gameTable = lobby.getTable(player.UserId)
+	local update = if gameTable then gameTable.handleLook(player.UserId, payload) else nil
+	if gameTable == nil or update == nil then
+		return
+	end
+	gameTable.forEachHuman(function(member: Player)
+		if member ~= player then
+			Remotes.LookState:FireClient(member, update)
+		end
+	end)
+end)
+
 Remotes.SaveSettings.OnServerEvent:Connect(function(player: Player, payload: any)
 	DataService.saveSettings(player, payload)
 end)

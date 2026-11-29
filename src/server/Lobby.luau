@@ -19,6 +19,7 @@ export type GameTableApi = {
 	getSeatOf: (userId: number) -> number?,
 	forEachHuman: (callback: (player: PlayerHandle, seat: number) -> ()) -> (),
 	debugFinisher: (userId: number) -> boolean, -- Studio uniquement (voir GameService)
+	handleLook: (userId: number, payload: any) -> { seat: number, yaw: number, pitch: number }?,
 }
 
 export type TableOptions = {

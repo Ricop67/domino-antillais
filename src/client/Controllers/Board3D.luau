@@ -29,12 +29,15 @@ local TableBreak3D = require(script.Parent.TableBreak3D)
 local TableLayout3D = require(script.Parent.TableLayout3D)
 
 local ORIGIN = Vector3.new(0, 80, 900) -- loin du lieu d'apparition des personnages
-local WOOD = Color3.fromRGB(112, 68, 40)
-local DARK_WOOD = Color3.fromRGB(64, 40, 26)
-local MAT = Color3.fromRGB(14, 66, 42)
+local WOOD = Color3.fromRGB(204, 160, 112) -- plateau en bois clair
+local DARK_WOOD = Color3.fromRGB(120, 78, 46) -- rebord, supports, pieds
+local PAPER = Color3.fromRGB(246, 244, 236)
+local INK = Color3.fromRGB(40, 50, 90)
+local PENCIL = Color3.fromRGB(240, 190, 40)
+local PLAYABLE = Color3.fromRGB(90, 230, 120)
 local GOLD = Color3.fromRGB(214, 172, 64)
 local IVORY = Color3.fromRGB(244, 238, 222)
-local BACK = Color3.fromRGB(150, 32, 44)
+local BACK = Color3.fromRGB(232, 226, 210) -- dos des dominos (ivoire un peu plus sombre)
 local DIVIDER = Color3.fromRGB(70, 58, 44)
 local LAMP = Color3.fromRGB(255, 214, 170)
 local LEFT_CHOICE = Color3.fromRGB(0, 186, 230)
@@ -44,9 +47,8 @@ local SKIN_DEFAULT = Color3.fromRGB(141, 85, 54) -- mains des adversaires (et la
 local CLOTH_PIXELS_PER_STUD = 40
 local SHAKE_STUDS_PER_PIXEL = 0.012
 local START_HEIGHT = 1.2 -- hauteur de départ du vol au-dessus du plateau
-local SURFACE_Y = 0.06 -- dessus du tapis de jeu
+local SURFACE_Y = 0.035 -- dessus du tapis madras (les dominos de la chaîne y sont posés)
 local RENDER_STEP = "DominoCamera3D"
-local SHOW_MINE_YAW = math.rad(35) -- au-delà, mon propre avatar apparaît (sinon il cache la table)
 
 type TileEntry = {
 	body: Part,
@@ -137,10 +139,11 @@ local function madrasSurface(part: Part, face: Enum.NormalId, cloth: ClothCatalo
 	return MadrasBackground.build(frame, cloth)
 end
 
--- Renvoie les surfaces madras de la nappe (pour changer de nappe sans tout reconstruire).
+-- Table carrée en bois clair avec un rebord, quatre pieds, et le tapis madras au centre (la nappe
+-- choisie en boutique). Renvoie la surface madras (pour changer de nappe sans tout reconstruire).
+-- Les supports en bois et le cahier de marque dépendent des joueurs : posés par le rendu.
 local function buildScene(folder: Folder, cloth: ClothCatalog.Cloth): { MadrasBackground.Madras }
 	local size = TableLayout3D.TABLE
-
 	newPart(
 		folder,
 		"TableTop",
@@ -149,93 +152,56 @@ local function buildScene(folder: Folder, cloth: ClothCatalog.Cloth): { MadrasBa
 		WOOD,
 		Enum.Material.Wood
 	)
+	-- rebord en bois plus sombre tout autour (les dominos ne tombent pas)
+	local rim = 0.22
+	for _, side in { -1, 1 } do
+		newPart(
+			folder,
+			"Rim",
+			Vector3.new(size.width + rim, 0.16, rim),
+			at(0, 0.08, side * (size.depth / 2)),
+			DARK_WOOD,
+			Enum.Material.Wood
+		)
+		newPart(
+			folder,
+			"Rim",
+			Vector3.new(rim, 0.16, size.depth + rim),
+			at(side * (size.width / 2), 0.08, 0),
+			DARK_WOOD,
+			Enum.Material.Wood
+		)
+	end
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
 			newPart(
 				folder,
 				"Leg",
-				Vector3.new(0.6, size.legHeight, 0.6),
-				at(sx * (size.width / 2 - 0.7), -size.thickness - size.legHeight / 2, sz * (size.depth / 2 - 0.7)),
+				Vector3.new(0.55, size.legHeight, 0.55),
+				at(sx * (size.width / 2 - 0.6), -size.thickness - size.legHeight / 2, sz * (size.depth / 2 - 0.6)),
 				DARK_WOOD,
 				Enum.Material.Wood
 			)
 		end
 	end
-
-	-- nappe madras : couvre tout le dessus et retombe sur les quatre côtés
-	local surfaces: { MadrasBackground.Madras } = {}
-	local outerWidth = size.width + 2 * size.clothOverhang
-	local outerDepth = size.depth + 2 * size.clothOverhang
-	local thin = 0.04
-	local top = newPart(
-		folder,
-		"Cloth",
-		Vector3.new(outerWidth, thin, outerDepth),
-		at(0, thin / 2, 0),
-		Color3.new(1, 1, 1),
-		Enum.Material.Fabric
-	)
-	table.insert(surfaces, madrasSurface(top, Enum.NormalId.Top, cloth))
-	local skirtY = thin - size.clothDrop / 2
-	type Skirt = { name: string, size: Vector3, cframe: CFrame, face: Enum.NormalId }
-	local longSide = Vector3.new(outerWidth + 2 * thin, size.clothDrop, thin)
-	local shortSide = Vector3.new(thin, size.clothDrop, outerDepth)
-	local skirts: { Skirt } = {
-		{
-			name = "Front",
-			size = longSide,
-			cframe = at(0, skirtY, outerDepth / 2 + thin / 2),
-			face = Enum.NormalId.Back,
-		},
-		{
-			name = "Back",
-			size = longSide,
-			cframe = at(0, skirtY, -outerDepth / 2 - thin / 2),
-			face = Enum.NormalId.Front,
-		},
-		{
-			name = "Left",
-			size = shortSide,
-			cframe = at(-outerWidth / 2 - thin / 2, skirtY, 0),
-			face = Enum.NormalId.Left,
-		},
-		{
-			name = "Right",
-			size = shortSide,
-			cframe = at(outerWidth / 2 + thin / 2, skirtY, 0),
-			face = Enum.NormalId.Right,
-		},
-	}
-	for _, skirt in skirts do
-		local part = newPart(
-			folder,
-			`ClothSide{skirt.name}`,
-			skirt.size,
-			skirt.cframe,
-			Color3.new(1, 1, 1),
-			Enum.Material.Fabric
-		)
-		part.CastShadow = false
-		table.insert(surfaces, madrasSurface(part, skirt.face, cloth))
-	end
-
-	-- tapis de jeu foncé bordé d'or : contraste pour les dominos
+	-- tapis madras au centre, bordé d'un liseré doré
 	newPart(
 		folder,
 		"MatBorder",
-		Vector3.new(size.playWidth + 0.42, 0.015, size.playDepth + 0.42),
-		at(0, 0.045, 0),
+		Vector3.new(size.clothWidth + 0.22, 0.015, size.clothDepth + 0.22),
+		at(0, 0.008, 0),
 		GOLD,
 		Enum.Material.SmoothPlastic
 	)
-	newPart(
+	local mat = newPart(
 		folder,
-		"Mat",
-		Vector3.new(size.playWidth + 0.3, 0.02, size.playDepth + 0.3),
-		at(0, SURFACE_Y - 0.01, 0),
-		MAT,
+		"Cloth",
+		Vector3.new(size.clothWidth, 0.03, size.clothDepth),
+		at(0, 0.015, 0),
+		Color3.new(1, 1, 1),
 		Enum.Material.Fabric
 	)
+	mat.CastShadow = false
 
 	-- lampe chaude au-dessus de la table
 	local lamp = newPart(folder, "Lamp", Vector3.new(0.4, 0.4, 0.4), at(0, 9, 1), LAMP, Enum.Material.Neon)
@@ -248,7 +214,7 @@ local function buildScene(folder: Folder, cloth: ClothCatalog.Cloth): { MadrasBa
 	light.Shadows = true
 	light.Parent = lamp
 
-	return surfaces
+	return { madrasSurface(mat, Enum.NormalId.Top, cloth) }
 end
 
 local function restCFrame(tile: TableLayout3D.Tile3D): CFrame
@@ -306,11 +272,16 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 	local lakou = LakouScene.build(folder, at, floorY)
 	local avatars = SeatAvatars.new(folder, at, floorY)
 
-	-- Caméra : derrière mon siège, recadrée quand l'écran change ; on la fait tourner en glissant.
+	-- Caméra : mes yeux, à ma place, recadrée quand l'écran change ; glisser tourne la tête (vers les autres).
 	local basePlan: TableLayout3D.CameraPlan? = nil
 	local shakeOffset = CFrame.new()
 	local cinematicCamera: CFrame? = nil -- coup final : la cinématique tient la caméra
+	local finisherState: "playing" | "done" | nil = nil -- coup final : la cinématique tient les avatars
 	local orbit = CameraOrbit.new()
+	local inGame = false -- assis à une vraie partie : mon regard est envoyé aux autres
+	local seatPositions: { [number]: TableLayout3D.SeatPosition } = {} -- siège serveur -> place à l'écran
+	local sendLook = options.sendLook
+	local lookSender = if sendLook then CameraOrbit.newLookSender(sendLook) else nil
 	local function updateCamera()
 		local viewport = camera.ViewportSize
 		if viewport.X <= 0 or viewport.Y <= 0 then
@@ -334,12 +305,20 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			return
 		end
 		orbit.step(deltaTime)
-		local view = TableLayout3D.orbit(plan, orbit.getYaw(), orbit.getPitch())
+		-- tourner la tête : l'œil reste à ma place (glisser vers le bas monte orbit.pitch : on baisse les yeux)
+		local view = TableLayout3D.look(plan, orbit.getYaw(), -orbit.getPitch())
 		camera.CFrame = CFrame.lookAt(
 			ORIGIN + Vector3.new(view.eye.x, view.eye.y, view.eye.z),
 			ORIGIN + Vector3.new(view.target.x, view.target.y, view.target.z)
 		) * shakeOffset
-		avatars.setMineVisible(math.abs(orbit.getYaw()) > SHOW_MINE_YAW)
+		avatars.setMineVisible(false) -- mes yeux sont dans sa tête : il cacherait tout
+		if finisherState == nil then
+			avatars.step(deltaTime)
+		end
+		if lookSender and inGame then
+			local yaw, pitch = CameraOrbit.lookOf(orbit)
+			lookSender.update(yaw, pitch, os.clock())
+		end
 	end)
 
 	-- Glisser sur la table (hors interface) fait tourner la caméra ; double-tap : retour à ma place.
@@ -578,7 +557,13 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 	end
 
 	-- Point de départ du vol, dans le monde.
+	local mineStart: Vector3? = nil -- position de mon domino debout sur mon support, avant qu'il parte
+
 	local function worldStart(source: Board2D.PlacementSource): Vector3
+		local fromRack = mineStart
+		if source.isMine and fromRack then
+			return fromRack -- il part de mon support, là où il était debout
+		end
 		local screenPoint = source.screenPoint
 		if source.isMine and screenPoint then
 			-- AbsolutePosition est relatif à la zone sûre de la ScreenGui ; le rayon part du coin de l'écran
@@ -603,11 +588,184 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		return ORIGIN + Vector3.new(x, START_HEIGHT, z)
 	end
 
+	-- Supports en bois et cahier de marque (posés selon les places occupées).
+	local racks: { [string]: Part } = {}
+	local notebook: Part? = nil
+	local notebookText: TextLabel? = nil
+	local mineSignature = ""
+	local mineTiles: { [number]: Part } = {} -- mes dominos debout, par identifiant (départ du geste)
+
+	local function ensureRack(position: TableLayout3D.SeatPosition)
+		if racks[position] then
+			return
+		end
+		local rack = TableLayout3D.rack(position)
+		racks[position] = newPart(
+			folder,
+			"Rack",
+			Vector3.new(rack.sizeX, rack.sizeY, rack.sizeZ),
+			at(rack.x, SURFACE_Y + rack.sizeY / 2, rack.z),
+			DARK_WOOD,
+			Enum.Material.Wood
+		)
+	end
+
+	-- Le cahier de marque sur le côté libre : les manches de chacun en bâtons, au stylo bleu.
+	local function renderNotebook(model: GameClient.DisplayModel)
+		local used: { [string]: boolean } = { bottom = true }
+		for _, opponent in model.opponents do
+			used[opponent.position] = true
+		end
+		local free: TableLayout3D.SeatPosition? = nil
+		for _, position in { "top", "left", "right" } :: { TableLayout3D.SeatPosition } do
+			if not used[position] then
+				free = position
+				break
+			end
+		end
+		if free == nil or model.mySeat <= 0 then
+			if notebook then
+				notebook.Transparency = 1
+			end
+			return
+		end
+		if notebook == nil then
+			local x, z = TableLayout3D.seatAnchor(free)
+			local page = newPart(
+				folder,
+				"Notebook",
+				Vector3.new(1.8, 0.04, 2.3),
+				at(x + 0.6, SURFACE_Y + 0.02, z) * CFrame.Angles(0, math.rad(-14), 0),
+				PAPER,
+				Enum.Material.SmoothPlastic
+			)
+			local gui = Instance.new("SurfaceGui")
+			gui.Face = Enum.NormalId.Top
+			gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			gui.PixelsPerStud = 60
+			gui.LightInfluence = 1
+			gui.Parent = page
+			local label = Instance.new("TextLabel")
+			label.Size = UDim2.fromScale(1, 1)
+			label.BackgroundTransparency = 1
+			label.TextColor3 = INK
+			label.Font = Enum.Font.IndieFlower
+			label.TextScaled = true
+			label.TextXAlignment = Enum.TextXAlignment.Left
+			label.TextYAlignment = Enum.TextYAlignment.Top
+			label.Rotation = 180 -- se lit depuis ma place
+			label.Parent = gui
+			local pencil = newPart(
+				folder,
+				"Pencil",
+				Vector3.new(1.4, 0.08, 0.08),
+				at(x - 0.6, SURFACE_Y + 0.05, z + 0.3) * CFrame.Angles(0, math.rad(30), 0),
+				PENCIL,
+				Enum.Material.SmoothPlastic
+			)
+			pencil.Shape = Enum.PartType.Cylinder
+			notebook = page
+			notebookText = label
+		end
+		local page = notebook
+		if page then
+			page.Transparency = 0
+		end
+		local label = notebookText
+		if label then
+			local lines: { string } = { `Toi : {string.rep("I", model.myScore)}` }
+			for _, opponent in model.opponents do
+				table.insert(lines, `{opponent.name} : {string.rep("I", opponent.score)}`)
+			end
+			label.Text = table.concat(lines, "\n")
+		end
+	end
+
+	-- Mes dominos debout sur mon support, face à moi (les jouables soulignés en vert quand c'est mon tour).
+	local function renderMine(model: GameClient.DisplayModel)
+		local parts = {}
+		for _, tile in model.hand do
+			table.insert(parts, `{tile.id}:{if model.isMyTurn and tile.playable then 1 else 0}`)
+		end
+		local signature = table.concat(parts, ",")
+		if signature == mineSignature then
+			return
+		end
+		mineSignature = signature
+		for _, part in rows.bottom or {} do
+			standingRest[part] = nil
+			part:Destroy()
+		end
+		table.clear(mineTiles)
+		local built: { Part } = {}
+		for index, standing in TableLayout3D.seatRow("bottom", #model.hand) do
+			local tile = model.hand[index]
+			local rest = at(standing.x, SURFACE_Y + standing.sizeY / 2, standing.z)
+			local body = newPart(
+				rowsFolder,
+				`Mine{tile.id}`,
+				Vector3.new(standing.sizeX, standing.sizeY, standing.sizeZ),
+				rest,
+				IVORY,
+				Enum.Material.SmoothPlastic
+			)
+			local unit = standing.sizeX
+			local front = standing.z + standing.sizeZ / 2 + 0.011
+			for half, value in { tile.a, tile.b } do
+				local y = SURFACE_Y + standing.sizeY / 2 + (if half == 1 then unit / 2 else -unit / 2)
+				local plate = attach(
+					body,
+					`Half{half}`,
+					Vector3.new(unit * 0.9, unit * 0.9, 0.02),
+					at(standing.x, y, front),
+					IVORY,
+					1
+				)
+				local gui = Instance.new("SurfaceGui")
+				gui.Face = Enum.NormalId.Back -- tournée vers moi
+				gui.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+				gui.CanvasSize = Vector2.new(100, 100)
+				gui.LightInfluence = 1
+				gui.Parent = plate
+				DominoTile.createPips(value).Parent = gui
+			end
+			attach(
+				body,
+				"Divider",
+				Vector3.new(unit * 0.8, 0.025, 0.021),
+				at(standing.x, SURFACE_Y + standing.sizeY / 2, front),
+				DIVIDER,
+				0
+			)
+			if model.isMyTurn and tile.playable then
+				attach(
+					body,
+					"Playable",
+					Vector3.new(unit * 1.05, 0.05, standing.sizeZ * 1.3),
+					at(standing.x, SURFACE_Y + 0.025, standing.z),
+					PLAYABLE,
+					0
+				).Material =
+					Enum.Material.Neon
+			end
+			standingRest[body] = rest
+			mineTiles[tile.id] = body
+			table.insert(built, body)
+		end
+		rows.bottom = built
+	end
+
 	local function renderRows(model: GameClient.DisplayModel)
 		local wanted: { [string]: number } = {}
 		for _, opponent in model.opponents do
 			wanted[opponent.position] = opponent.handCount
+			ensureRack(opponent.position)
 		end
+		if model.mySeat > 0 then
+			ensureRack("bottom")
+			renderMine(model)
+		end
+		renderNotebook(model)
 		for _, position in { "left", "top", "right" } :: { GameClient.SeatPosition } do
 			local count = wanted[position] or 0
 			local parts = rows[position] or {}
@@ -637,12 +795,12 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 
 	-- Coup final (FinisherEngine) : la cinématique du coup final choisi par le gagnant, la casse selon
 	-- son style, puis la reconstruction ; la table reste ainsi jusqu'à la partie suivante.
-	local finisherState: "playing" | "done" | nil = nil
 	local stopFinisher: (() -> ())? = nil
 	local broken: TableBreak3D.Broken? = nil
 	local destroyed = false
 	local baseFov = camera.FieldOfView
-	local SCENE_HIDDEN = { TableTop = true, Cloth = true, MatBorder = true, Mat = true }
+	local SCENE_HIDDEN = { TableTop = true, Cloth = true, MatBorder = true }
+	local SCENE_DROPPED = { Leg = true, Rim = true, Rack = true, Notebook = true, Pencil = true }
 
 	local function breakTable(style: FinisherCatalog.BreakStyle): Model?
 		local hidden: { BasePart } = {}
@@ -651,7 +809,7 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			if child:IsA("BasePart") then
 				if SCENE_HIDDEN[child.Name] then
 					table.insert(hidden, child)
-				elseif child.Name == "Leg" or string.sub(child.Name, 1, 9) == "ClothSide" then
+				elseif SCENE_DROPPED[child.Name] then
 					table.insert(dropped, child)
 				end
 			end
@@ -679,9 +837,9 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 			at = at,
 			tableSize = Vector3.new(size.width, size.thickness, size.depth),
 			wood = WOOD,
-			cloth = Color3.fromRGB(base[1], base[2], base[3]),
-			mat = MAT,
-			matRect = { x = 0, z = 0, width = size.playWidth + 0.3, depth = size.playDepth + 0.3 },
+			cloth = WOOD, -- dessus des morceaux : le bois
+			mat = Color3.fromRGB(base[1], base[2], base[3]), -- le tapis madras, sur les morceaux du centre
+			matRect = { x = 0, z = 0, width = size.clothWidth, depth = size.clothDepth },
 			hidden = hidden,
 			dropped = dropped,
 			thrown = thrown,
@@ -841,6 +999,15 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 
 	local function render(model: GameClient.DisplayModel, source: Board2D.PlacementSource?)
 		lastModel = model
+		-- mon domino qui part : on retient sa place sur le support avant de refaire la rangée
+		mineStart = nil
+		local leaving = model.lastPlacedTileId
+		if source and source.isMine and leaving then
+			local standing = mineTiles[leaving]
+			if standing then
+				mineStart = standing.Position
+			end
+		end
 		if model.tableBreak then
 			if finisherState ~= nil then
 				return -- coup final en cours ou joué : la table reste ainsi jusqu'à la partie suivante
@@ -858,12 +1025,15 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 		renderRows(model)
 
 		-- avatars autour de la table (moi en bas, caché tant que la caméra est derrière moi)
+		inGame = model.mySeat > 0
+		table.clear(seatPositions)
 		if model.mySeat > 0 then
 			local seats: { SeatAvatars.SeatInfo } = {
 				{ position = "bottom", seat = model.mySeat, userId = Players.LocalPlayer.UserId },
 			}
 			for _, opponent in model.opponents do
 				table.insert(seats, { position = opponent.position, seat = opponent.seat, userId = opponent.userId })
+				seatPositions[opponent.seat] = opponent.position
 			end
 			avatars.sync(seats)
 		end
@@ -1029,6 +1199,13 @@ function Board3D.new(screenGui: ScreenGui, options: Board2D.BoardOptions): Board
 	return {
 		render = render,
 		preview = preview,
+		-- un autre joueur de la table tourne la tête (siège serveur, degrés)
+		applyLook = function(seat: number, yaw: number, pitch: number)
+			local position = seatPositions[seat]
+			if position then
+				avatars.setLook(position, yaw, pitch)
+			end
+		end,
 		-- en 3D, c'est la caméra qui tremble
 		applyShake = function(dx: number, dy: number)
 			shakeOffset = CFrame.new(dx * SHAKE_STUDS_PER_PIXEL, -dy * SHAKE_STUDS_PER_PIXEL, 0)

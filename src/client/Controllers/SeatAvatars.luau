@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local AvatarActor = require(script.Parent.AvatarActor)
+local CameraOrbit = require(script.Parent.CameraOrbit)
 local JointPose = require(script.Parent.JointPose)
 local TableLayout3D = require(script.Parent.TableLayout3D)
 
@@ -43,12 +44,17 @@ export type SeatAvatars = {
 	forceMineVisible: (forced: boolean) -> (),
 	-- l'avatar assis à cette place, prêt à jouer un coup final (nil : pas d'avatar R15)
 	actor: (position: TableLayout3D.SeatPosition) -> AvatarActor.Actor?,
+	-- où regarde le joueur assis à cette place (degrés : yaw vers sa gauche, pitch vers le haut)
+	setLook: (position: TableLayout3D.SeatPosition, yaw: number, pitch: number) -> (),
+	-- à chaque image, hors coup final : la tête suit le regard en douceur
+	step: (deltaTime: number) -> (),
 	destroy: () -> (),
 }
 
 type Entry = {
 	key: string,
 	model: Model,
+	neck: Instance?, -- articulation du cou (R15 : dans la tête ; R6 : dans le torse)
 	stool: Part,
 	skin: Color3?,
 	fallback: boolean, -- avatar de bot en attendant le personnage du joueur
@@ -164,6 +170,14 @@ local function skinOf(model: Model): Color3?
 	return nil
 end
 
+local function neckOf(model: Model): Instance?
+	local joint = jointIn(model, "Head", "Neck") or jointIn(model, "Torso", "Neck")
+	return if joint and JointPose.isJoint(joint) then joint else nil
+end
+
+-- regard d'une place : cible reçue, angle actuel du cou, modèle sur lequel il est appliqué
+type Look = { yaw: number, pitch: number, currentYaw: number, currentPitch: number, applied: Model? }
+
 local function botSource(seat: number): Model?
 	local folder = ReplicatedStorage:FindFirstChild("BotAvatars")
 	if folder == nil then
@@ -195,6 +209,7 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 	folder.Name = "Avatars"
 	folder.Parent = parent
 	local entries: { [TableLayout3D.SeatPosition]: Entry } = {}
+	local looks: { [TableLayout3D.SeatPosition]: Look } = {}
 	local mineVisible = false
 	local alive = true
 
@@ -271,6 +286,7 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 		local entry: Entry = {
 			key = key,
 			model = model,
+			neck = neckOf(model),
 			stool = stool,
 			skin = skinOf(model),
 			fallback = fallback and userId ~= nil,
@@ -299,6 +315,9 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 			-- personnage du joueur enfin chargé : on remplace l'avatar provisoire
 			local upgrade = entry.fallback and info ~= nil and info.userId ~= nil and playerSource(info.userId) ~= nil
 			if key ~= entry.key or upgrade then
+				if key ~= entry.key then
+					looks[position] = nil -- quelqu'un d'autre s'assoit : il regarde la table
+				end
 				remove(position)
 			end
 		end
@@ -429,7 +448,39 @@ function SeatAvatars.new(parent: Instance, at: (x: number, y: number, z: number)
 		if entry == nil or entry.model.Parent == nil then
 			return nil
 		end
+		-- le coup final va bouger le cou : on le réappliquera ensuite
+		for _, look in looks do
+			look.applied = nil
+		end
 		return AvatarActor.new(entry.model, at(0, floorY, 0).Position.Y)
+	end
+
+	function avatars.setLook(position: TableLayout3D.SeatPosition, yaw: number, pitch: number)
+		local neckYaw, neckPitch = CameraOrbit.neck(yaw, pitch)
+		local look = looks[position]
+		if look == nil then
+			local restYaw, restPitch = CameraOrbit.neck(0, 0)
+			looks[position] =
+				{ yaw = neckYaw, pitch = neckPitch, currentYaw = restYaw, currentPitch = restPitch, applied = nil }
+		else
+			look.yaw, look.pitch = neckYaw, neckPitch
+		end
+	end
+
+	function avatars.step(deltaTime: number)
+		for position, look in looks do
+			local entry = entries[position]
+			local neck = if entry then entry.neck else nil
+			if entry == nil or neck == nil then
+				continue
+			end
+			local yaw = CameraOrbit.approach(look.currentYaw, look.yaw, deltaTime)
+			local pitch = CameraOrbit.approach(look.currentPitch, look.pitch, deltaTime)
+			if yaw ~= look.currentYaw or pitch ~= look.currentPitch or look.applied ~= entry.model then
+				look.currentYaw, look.currentPitch, look.applied = yaw, pitch, entry.model
+				JointPose.set(neck, Vector3.new(pitch, yaw, 0))
+			end
+		end
 	end
 
 	function avatars.destroy()

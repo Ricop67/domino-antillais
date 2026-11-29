@@ -79,17 +79,24 @@ export type SeatPose = {
 local TableLayout3D = {}
 
 -- Dimensions (studs). Le plateau de jeu est la zone de la chaîne, à l'intérieur de la nappe.
+-- Table carrée en bois (4 côtés : 3 joueurs + le cahier de marque, ou 4 joueurs en équipes plus tard).
 TableLayout3D.TABLE = table.freeze({
-	width = 14, -- bois, de gauche à droite
-	depth = 7.6, -- bois, du fond vers moi
-	clothWidth = 13.2, -- partie plate de la nappe où partent les dominos des joueurs
+	width = 10, -- bois, de gauche à droite
+	depth = 10, -- bois, du fond vers moi
+	clothWidth = 6.8, -- tapis madras au centre (la nappe choisie en boutique)
 	clothDepth = 6.8,
-	clothOverhang = 0.08, -- la nappe dépasse un peu du bois
-	clothDrop = 0.75, -- puis retombe sur les quatre côtés (au-dessus des genoux des avatars assis)
-	playWidth = 10.6, -- zone de la chaîne
-	playDepth = 4.8,
-	thickness = 0.6,
-	legHeight = 2.3, -- plateau à environ 2,9 studs du sol : hauteur d'une table pour un avatar R15 assis
+	playWidth = 6.2, -- zone de la chaîne, sur le tapis
+	playDepth = 6.2,
+	thickness = 0.5,
+	legHeight = 2.4, -- plateau à 2,9 studs du sol : hauteur d'une table pour un avatar R15 assis
+})
+
+-- Supports en bois (réglettes) devant chaque joueur : ses dominos tiennent debout derrière.
+TableLayout3D.RACK = table.freeze({
+	inset = 0.95, -- du bord du bois au milieu du support
+	length = 4.6,
+	height = 0.5,
+	depth = 0.42,
 })
 
 -- Caméra qu'on fait tourner du doigt (radians).
@@ -101,22 +108,25 @@ TableLayout3D.ORBIT = table.freeze({
 
 -- Avatars assis autour de la table (vrais avatars Roblox, ou avatars des bots).
 TableLayout3D.SEATS = table.freeze({
-	distance = 1.25, -- du bord du bois au centre du bassin de l'avatar
+	distance = 0.9, -- du bord du bois au centre du bassin de l'avatar (genoux sous la table)
 	stoolSize = 1.3, -- tabouret en bois
 })
 
 TableLayout3D.PIXELS_PER_STUD = 100
 TableLayout3D.TILE_THICKNESS_RATIO = 0.36
-TableLayout3D.STANDING_UNIT = 0.42 -- dominos debout des adversaires
-TableLayout3D.STANDING_GAP = 0.06
-TableLayout3D.EDGE_INSET = 0.55 -- distance entre le bord de la nappe et la rangée debout
+TableLayout3D.STANDING_UNIT = 0.48 -- dominos debout sur les supports
+TableLayout3D.STANDING_GAP = 0.07
+TableLayout3D.EDGE_INSET = 0.45 -- du bord du bois à la rangée debout (entre le support et le joueur)
 
 -- Cadrage : part de l'écran laissée à la table (entre les panneaux, au-dessus de ma main).
+-- Caméra à hauteur des yeux, assis à ma place, juste derrière mon support.
 TableLayout3D.CAMERA = table.freeze({
-	tiltDegrees = 56, -- angle de vue par rapport au plateau
-	horizontalShare = 0.68,
-	verticalShare = 0.62,
-	targetShift = 0.2, -- part de la profondeur dont on vise vers moi (remonte la table à l'écran)
+	-- réglé par balayage (tests/table3d) : toute la zone de jeu au-dessus de ma main, mon support et les
+	-- têtes des adversaires visibles sur tous les formats ; la zone de jeu prend ~43 % de la hauteur d'écran
+	eyeHeight = 5.4, -- au-dessus du plateau : juste au-dessus de ma tête, assis
+	eyeBack = 0.6, -- derrière le bord de la table, de mon côté
+	targetZ = 1.2, -- point visé sur le plateau (un peu en deçà du centre)
+	horizontalShare = 0.84, -- part de la largeur d'écran que peut prendre la zone de jeu
 })
 
 function TableLayout3D.chain(layoutChain: LayoutChain, chain: { PlacedTile }, anchor: number): Chain3D
@@ -157,26 +167,50 @@ function TableLayout3D.chain(layoutChain: LayoutChain, chain: { PlacedTile }, an
 	return { unit = unit, fits = layout.fits, tiles = tiles }
 end
 
--- Point du bord de la nappe devant un siège (départ des dominos posés par ce joueur).
+-- Milieu du support devant un siège (départ des dominos posés par ce joueur).
 function TableLayout3D.seatAnchor(position: SeatPosition): (number, number)
 	local table3d = TableLayout3D.TABLE
-	local inset = TableLayout3D.EDGE_INSET
+	local inset = TableLayout3D.RACK.inset
 	if position == "top" then
-		return 0, -table3d.clothDepth / 2 + inset
+		return 0, -table3d.depth / 2 + inset
 	elseif position == "left" then
-		return -table3d.clothWidth / 2 + inset, 0
+		return -table3d.width / 2 + inset, 0
 	elseif position == "right" then
-		return table3d.clothWidth / 2 - inset, 0
+		return table3d.width / 2 - inset, 0
 	end
-	return 0, table3d.clothDepth / 2 - inset
+	return 0, table3d.depth / 2 - inset
 end
 
--- Dominos debout le long du bord, devant un adversaire (face cachée vers le centre).
+-- Support en bois devant un siège : centre et taille (repère de la table, posé sur le plateau).
+function TableLayout3D.rack(position: SeatPosition): StandingTile
+	local rack = TableLayout3D.RACK
+	local x, z = TableLayout3D.seatAnchor(position)
+	local alongX = position == "top" or position == "bottom"
+	return {
+		x = x,
+		z = z,
+		sizeX = if alongX then rack.length else rack.depth,
+		sizeY = rack.height,
+		sizeZ = if alongX then rack.depth else rack.length,
+	}
+end
+
+-- Dominos debout derrière le support d'un joueur (face vers lui, dos vers le centre).
 function TableLayout3D.seatRow(position: SeatPosition, count: number): { StandingTile }
 	local unit = TableLayout3D.STANDING_UNIT
 	local gap = TableLayout3D.STANDING_GAP
 	local thickness = unit * TableLayout3D.TILE_THICKNESS_RATIO
-	local centerX, centerZ = TableLayout3D.seatAnchor(position)
+	-- entre le support et le joueur : chez les adversaires, le support cache le bas de leurs dominos
+	local table3d = TableLayout3D.TABLE
+	local inset = TableLayout3D.EDGE_INSET
+	local centerX, centerZ = 0, table3d.depth / 2 - inset
+	if position == "top" then
+		centerZ = -table3d.depth / 2 + inset
+	elseif position == "left" then
+		centerX, centerZ = -table3d.width / 2 + inset, 0
+	elseif position == "right" then
+		centerX, centerZ = table3d.width / 2 - inset, 0
+	end
 	local length = count * unit + math.max(0, count - 1) * gap
 	local alongX = position == "top" or position == "bottom"
 
@@ -235,26 +269,43 @@ function TableLayout3D.orbit(plan: CameraPlan, yaw: number, pitch: number): Came
 	}
 end
 
--- Caméra derrière mon siège, inclinée vers la table, recadrée selon l'écran.
+-- Tourner la tête : l'œil reste à ma place, le regard pivote (yaw > 0 : vers la gauche ; pitch > 0 : vers
+-- le haut), en radians, depuis le regard de départ vers la table.
+function TableLayout3D.look(plan: CameraPlan, yaw: number, pitch: number): CameraPlan
+	local eye = plan.eye
+	local dx, dy, dz = plan.target.x - eye.x, plan.target.y - eye.y, plan.target.z - eye.z
+	local flat = math.sqrt(dx * dx + dz * dz)
+	local length = math.sqrt(flat * flat + dy * dy)
+	local heading = math.atan2(-dx, -dz) + yaw -- 0 = vers -Z (le centre de la table depuis ma place)
+	local tilt = math.clamp(math.atan2(dy, flat) + pitch, -math.rad(85), math.rad(85))
+	local horizontal = math.cos(tilt) * length
+	return {
+		eye = eye,
+		target = {
+			x = eye.x - math.sin(heading) * horizontal,
+			y = eye.y + math.sin(tilt) * length,
+			z = eye.z - math.cos(heading) * horizontal,
+		},
+	}
+end
+
+-- Caméra à hauteur des yeux, assis à ma place derrière mon support, qui regarde la table.
+-- Sur un écran étroit (tablette 4:3), elle recule un peu pour garder toute la zone de jeu en largeur.
 -- aspect = largeur / hauteur de l'écran ; verticalFov en degrés (Camera.FieldOfView).
 function TableLayout3D.camera(aspect: number, verticalFov: number): CameraPlan
 	local table3d = TableLayout3D.TABLE
 	local settings = TableLayout3D.CAMERA
-	local tilt = math.rad(settings.tiltDegrees)
-	local tanV = math.tan(math.rad(verticalFov) / 2)
-	local tanH = tanV * aspect
-
-	-- assez loin pour que la largeur et la profondeur tiennent dans leur part d'écran
-	local byWidth = (table3d.width / 2) / (settings.horizontalShare * tanH)
-	local byDepth = (table3d.depth * math.sin(tilt) / 2) / (settings.verticalShare * tanV)
-	local distance = math.max(byWidth, byDepth)
-
-	local target: Vec3 = { x = 0, y = 0, z = table3d.depth * settings.targetShift }
-	local eye: Vec3 = {
-		x = 0,
-		y = target.y + math.sin(tilt) * distance,
-		z = target.z + math.cos(tilt) * distance,
-	}
+	local target: Vec3 = { x = 0, y = 0, z = settings.targetZ }
+	local eye: Vec3 = { x = 0, y = settings.eyeHeight, z = table3d.depth / 2 + settings.eyeBack }
+	-- la zone de jeu doit tenir dans sa part de largeur : sinon on recule le long de l'axe de visée
+	local tanH = math.tan(math.rad(verticalFov) / 2) * aspect
+	local dz, dy = eye.z - target.z, eye.y - target.y
+	local distance = math.sqrt(dz * dz + dy * dy)
+	local needed = (table3d.playWidth / 2) / (settings.horizontalShare * tanH)
+	if needed > distance then
+		local grow = needed / distance
+		eye = { x = 0, y = target.y + dy * grow, z = target.z + dz * grow }
+	end
 	return { eye = eye, target = target }
 end
 

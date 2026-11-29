@@ -34,8 +34,8 @@ local function expect(actual: any, expected: any, label: string)
 	end
 end
 
-local function near(actual: number, expected: number, label: string)
-	if math.abs(actual - expected) > EPSILON then
+local function near(actual: number, expected: number, label: string, tolerance: number?)
+	if math.abs(actual - expected) > (tolerance or EPSILON) then
 		error(`{label} : attendu {expected}, obtenu {actual}`, 2)
 	end
 end
@@ -54,6 +54,7 @@ end
 
 local PLAY_AREA: Box = boxOf(0, 0, TABLE.playWidth, TABLE.playDepth)
 local CLOTH: Box = boxOf(0, 0, TABLE.clothWidth, TABLE.clothDepth)
+local WOOD: Box = boxOf(0, 0, TABLE.width, TABLE.depth)
 
 print("Chaîne sur le plateau")
 
@@ -151,7 +152,7 @@ end)
 
 print("Adversaires autour de la table")
 
-test("dominos debout : sur la nappe, hors de la zone de jeu, sans chevauchement", function()
+test("dominos debout : sur la table, entre le support et le joueur, hors du jeu, sans chevauchement", function()
 	for _, position in { "left", "top", "right", "bottom" } :: { TableLayout3D.SeatPosition } do
 		for count = 0, 7 do
 			local row = TableLayout3D.seatRow(position, count)
@@ -160,13 +161,12 @@ test("dominos debout : sur la nappe, hors de la zone de jeu, sans chevauchement"
 			for index, tile in row do
 				local box = boxOf(tile.x, tile.z, tile.sizeX, tile.sizeZ)
 				assert(
-					box.minX >= CLOTH.minX
-						and box.maxX <= CLOTH.maxX
-						and box.minZ >= CLOTH.minZ
-						and box.maxZ <= CLOTH.maxZ,
-					`hors de la nappe ({position}, {count})`
+					box.minX >= WOOD.minX and box.maxX <= WOOD.maxX and box.minZ >= WOOD.minZ and box.maxZ <= WOOD.maxZ,
+					`hors de la table ({position}, {count})`
 				)
 				assert(not overlaps(box, PLAY_AREA), `sur la zone de jeu ({position}, {count})`)
+				local rack = TableLayout3D.rack(position)
+				assert(not overlaps(box, boxOf(rack.x, rack.z, rack.sizeX, rack.sizeZ)), `dans le support ({position})`)
 				assert(tile.sizeY > math.max(tile.sizeX, tile.sizeZ), "le domino est debout")
 				for other = 1, #boxes do
 					assert(not overlaps(box, boxes[other]), `dominos {other} et {index} se chevauchent ({position})`)
@@ -175,6 +175,24 @@ test("dominos debout : sur la nappe, hors de la zone de jeu, sans chevauchement"
 			end
 		end
 	end
+end)
+
+test("supports en bois : un par côté, sur le bois, hors du tapis madras, assez longs pour 7 dominos", function()
+	for _, position in { "left", "top", "right", "bottom" } :: { TableLayout3D.SeatPosition } do
+		local rack = TableLayout3D.rack(position)
+		local box = boxOf(rack.x, rack.z, rack.sizeX, rack.sizeZ)
+		assert(
+			box.minX >= WOOD.minX and box.maxX <= WOOD.maxX and box.minZ >= WOOD.minZ and box.maxZ <= WOOD.maxZ,
+			`{position} : sur la table`
+		)
+		assert(not overlaps(box, CLOTH), `{position} : pas sur le tapis madras`)
+		local seven = TableLayout3D.seatRow(position, 7)
+		local first, last = seven[1], seven[7]
+		local span = math.max(math.abs(last.x - first.x), math.abs(last.z - first.z)) + TableLayout3D.STANDING_UNIT
+		assert(span <= math.max(rack.sizeX, rack.sizeZ), `{position} : 7 dominos cachés derrière le support`)
+	end
+	assert(CLOTH.maxX <= WOOD.maxX and CLOTH.maxZ <= WOOD.maxZ, "le tapis est sur la table")
+	assert(PLAY_AREA.maxX <= CLOTH.maxX and PLAY_AREA.maxZ <= CLOTH.maxZ, "la chaîne se joue sur le tapis")
 end)
 
 test("chaque siège a son bord : gauche, en face, droite, moi en bas", function()
@@ -206,31 +224,39 @@ local function screenBox(aspect: number, width: number, depth: number): (number,
 	return minX, maxX, minY, maxY
 end
 
-test("caméra derrière mon siège, au-dessus de la table, inclinée vers elle", function()
+local function project(aspect: number, point: Projection.Vec3): (number, number, number)
+	local plan = TableLayout3D.camera(aspect, FOV)
+	return Projection.project(plan.eye, plan.target, aspect, FOV, point)
+end
+
+test("caméra à hauteur des yeux : derrière mon siège, au-dessus de la table, qui regarde vers elle", function()
 	for _, aspect in ASPECTS do
 		local plan = TableLayout3D.camera(aspect, FOV)
-		assert(plan.eye.y > 2, "caméra au-dessus")
+		assert(plan.eye.y > 3 and plan.eye.y < 8, `à hauteur d'yeux d'un joueur assis ({plan.eye.y})`)
 		assert(plan.eye.z > TABLE.depth / 2, "caméra de mon côté")
 		assert(plan.target.y <= plan.eye.y, "vise vers le bas")
 	end
 end)
 
-test("cadrage paysage : table entière visible, zone de jeu entre les panneaux et au-dessus de ma main", function()
-	-- interface 2D : barre d'état en haut (~9 %), panneaux sur les côtés (15 %), main en bas (à partir de 69 %)
+test("cadrage : zone de jeu entière au-dessus de ma main, mon support visible, les adversaires en vue", function()
+	-- interface 2D : barre d'état en haut (~9 %), ma main en bas (à partir de 69 %)
 	for _, aspect in ASPECTS do
-		-- table entière = bois + nappe qui dépasse
-		local outerWidth = TABLE.width + 2 * TABLE.clothOverhang
-		local outerDepth = TABLE.depth + 2 * TABLE.clothOverhang
-		local woodLeft, woodRight, woodTop, _ = screenBox(aspect, outerWidth, outerDepth)
-		local _, _, _, clothBottom = screenBox(aspect, TABLE.clothWidth, TABLE.clothDepth)
-		local playLeft, playRight, playTop, playBottom = screenBox(aspect, TABLE.playWidth, TABLE.playDepth)
 		local label = string.format("format %.2f", aspect)
-		assert(woodLeft >= 0 and woodRight <= 1, `{label} : table coupée sur les côtés`)
-		assert(woodTop >= 0.1, `{label} : fond de table sous la barre d'état ({woodTop})`)
-		assert(clothBottom <= 0.7, `{label} : nappe sous ma main ({clothBottom})`)
-		assert(playLeft >= 0.16 and playRight <= 0.84, `{label} : zone de jeu sous les panneaux`)
-		assert(playRight - playLeft >= 0.45, `{label} : zone de jeu trop petite ({playRight - playLeft})`)
-		assert(playTop >= 0.12 and playBottom <= 0.68, `{label} : zone de jeu mal placée`)
+		local playLeft, playRight, playTop, playBottom = screenBox(aspect, TABLE.playWidth, TABLE.playDepth)
+		assert(playLeft >= 0.05 and playRight <= 0.95, `{label} : zone de jeu coupée sur les côtés`)
+		assert(playTop >= 0.1, `{label} : fond de la zone de jeu sous la barre d'état ({playTop})`)
+		assert(playBottom <= 0.69, `{label} : zone de jeu sous ma main ({playBottom})`)
+		assert(playBottom - playTop >= 0.3, `{label} : zone de jeu trop petite ({playBottom - playTop})`)
+		-- mon support : juste au-dessus de ma main, comme assis à la table
+		local rack = TableLayout3D.rack("bottom")
+		local _, rackY = project(aspect, { x = 0, y = rack.sizeY, z = rack.z })
+		assert(rackY > 0.55 and rackY < 0.95, `{label} : mon support hors de vue ({rackY})`)
+		-- la tête des adversaires (assis) : à l'écran
+		for _, position in { "left", "top", "right" } :: { TableLayout3D.SeatPosition } do
+			local pose = TableLayout3D.seatPose(position)
+			local x, y, depth = project(aspect, { x = pose.x, y = 1.8, z = pose.z })
+			assert(depth > 0 and x >= 0 and x <= 1 and y >= 0.02, `{label} : tête du joueur {position} hors champ`)
+		end
 	end
 end)
 
@@ -253,7 +279,6 @@ end)
 test("table à hauteur d'avatar assis (plateau entre 2,5 et 3,3 studs du sol)", function()
 	local height = TABLE.thickness + TABLE.legHeight
 	assert(height >= 2.5 and height <= 3.3, `hauteur {height}`)
-	assert(TABLE.clothDrop < height * 0.4, "la nappe ne cache pas les genoux")
 end)
 
 print("Caméra qui tourne")
@@ -304,16 +329,114 @@ test("glisser fait tourner, sensibilité égale sur tous les écrans, inclinaiso
 	near(orbit.getPitch(), CameraOrbit.MIN_PITCH, "écran de taille nulle ignoré")
 end)
 
-test("tour complet : l'angle reste entre -pi et pi, le retour prend le chemin court", function()
+test("tourner la tête : limité comme un vrai cou (~105° de chaque côté), le retour revient au centre", function()
 	local orbit = CameraOrbit.new()
 	for _ = 1, 50 do
 		orbit.drag(-60, 0, 400)
 	end
-	assert(math.abs(orbit.getYaw()) <= math.pi + EPSILON, `angle {orbit.getYaw()}`)
+	near(orbit.getYaw(), CameraOrbit.MAX_YAW, "butée à gauche")
+	for _ = 1, 100 do
+		orbit.drag(60, 0, 400)
+	end
+	near(orbit.getYaw(), -CameraOrbit.MAX_YAW, "butée à droite")
 	local before = math.abs(orbit.getYaw())
 	orbit.recenter()
 	orbit.step(0.05)
-	assert(math.abs(orbit.getYaw()) < before, "se rapproche")
+	assert(math.abs(orbit.getYaw()) < before, "se rapproche du centre")
+end)
+
+test(
+	"regard envoyé : seulement s'il a bougé, ~6 fois par seconde au plus, la position finale part toujours",
+	function()
+		local sent: { { number } } = {}
+		local sender = CameraOrbit.newLookSender(function(yaw: number, pitch: number)
+			table.insert(sent, { yaw, pitch })
+		end)
+		sender.update(0, 0, 0)
+		expect(#sent, 0, "regard de départ : rien à envoyer")
+		-- on tourne la tête d'un degré par image pendant 2 s (60 images par seconde)
+		local t = 0
+		for frame = 1, 120 do
+			t = frame / 60
+			sender.update(frame, 0, t)
+		end
+		assert(#sent <= math.ceil(2 / CameraOrbit.LOOK_MIN_INTERVAL), `pas trop souvent ({#sent})`)
+		assert(#sent >= 8, `assez souvent pour suivre la tête ({#sent})`)
+		for i = 2, #sent do
+			assert(sent[i][1] - sent[i - 1][1] >= CameraOrbit.LOOK_STEP_DEGREES, "chaque envoi a bougé")
+		end
+		-- arrêt sur 121° après un petit mouvement : la valeur exacte part une fois le regard posé
+		sender.update(121, 1, t + 0.01)
+		for frame = 1, 60 do
+			sender.update(121, 1, t + 0.01 + frame / 60)
+		end
+		expect(sent[#sent][1], 121, "position finale envoyée")
+		expect(sent[#sent][2], 1, "position finale envoyée")
+		local count = #sent
+		for frame = 1, 120 do
+			sender.update(121, 1, t + 2 + frame / 60)
+		end
+		expect(#sent, count, "immobile : plus rien n'est envoyé")
+	end
+)
+
+test("tête des autres : le cou tourne moins que le regard et revient en douceur", function()
+	local orbit = CameraOrbit.new()
+	for _ = 1, 20 do
+		orbit.drag(-60, 30, 400) -- vers la gauche et vers le bas
+	end
+	local yaw, pitch = CameraOrbit.lookOf(orbit)
+	assert(yaw > 0, "à gauche : yaw positif")
+	assert(pitch < 0, "doigt vers le bas : on baisse les yeux")
+	expect(yaw, math.round(math.deg(CameraOrbit.MAX_YAW)), "butée du regard")
+	local neckYaw, neckPitch = CameraOrbit.neck(yaw, pitch)
+	expect(neckYaw, CameraOrbit.NECK_YAW, "le cou ne se tord pas jusqu'au bout")
+	assert(neckPitch >= -CameraOrbit.NECK_PITCH, "le menton ne rentre pas dans le torse")
+	local _, restPitch = CameraOrbit.neck(0, 0)
+	expect(restPitch, CameraOrbit.NECK_REST_PITCH, "au repos, on regarde la table")
+	-- la tête rejoint sa cible sans à-coup, à la même vitesse à 30 ou 60 images par seconde
+	local slow, fast = 0, 0
+	for _ = 1, 15 do
+		slow = CameraOrbit.approach(slow, 60, 1 / 30)
+	end
+	for _ = 1, 30 do
+		fast = CameraOrbit.approach(fast, 60, 1 / 60)
+	end
+	near(slow, fast, "même vitesse quel que soit l'écran", 0.01)
+	local angle, biggest = 0, 0
+	for _ = 1, 120 do
+		local nextAngle = CameraOrbit.approach(angle, 60, 1 / 60)
+		biggest = math.max(biggest, nextAngle - angle)
+		angle = nextAngle
+	end
+	expect(angle, 60, "arrive exactement")
+	assert(biggest < 12, `aucun à-coup ({biggest}° en une image)`)
+end)
+
+test("regard : l'œil ne bouge pas, la tête pivote ; à gauche on voit le joueur de gauche", function()
+	local plan = TableLayout3D.camera(16 / 9, FOV)
+	local same = TableLayout3D.look(plan, 0, 0)
+	for _, axis in { "x", "y", "z" } do
+		near((same.target :: any)[axis], (plan.target :: any)[axis], `sans geste : même cible ({axis})`)
+	end
+	for _, yaw in { 0.5, -0.9, 1.6 } do
+		local turned = TableLayout3D.look(plan, yaw, 0.2)
+		near(turned.eye.x, plan.eye.x, "l'œil reste à ma place (x)")
+		near(turned.eye.z, plan.eye.z, "l'œil reste à ma place (z)")
+	end
+	-- tourner la tête vers chaque adversaire : il passe au centre de l'écran
+	for _, case in { { "left", 1 }, { "right", -1 } } do
+		local pose = TableLayout3D.seatPose(case[1] :: TableLayout3D.SeatPosition)
+		local head = { x = pose.x, y = 1.8, z = pose.z }
+		local dx, dz = head.x - plan.eye.x, head.z - plan.eye.z
+		local base = math.atan2(-(plan.target.x - plan.eye.x), -(plan.target.z - plan.eye.z))
+		local yaw = math.atan2(-dx, -dz) - base
+		assert(yaw * case[2] > 0, `{case[1]} : on tourne du bon côté`)
+		assert(math.abs(yaw) <= CameraOrbit.MAX_YAW, `{case[1]} : atteignable sans se tordre le cou`)
+		local view = TableLayout3D.look(plan, yaw, 0)
+		local x = Projection.project(view.eye, view.target, 16 / 9, FOV, head)
+		near(x, 0.5, `{case[1]} : au milieu de l'écran`, 0.02)
+	end
 end)
 
 test("retour à sa place : en douceur, puis exactement à zéro ; un geste l'interrompt", function()
