@@ -200,7 +200,7 @@ local function newHarness(seed: number, config: GameService.Config?, botLevel: G
 
 	h.game = GameService.new({
 		tableId = "SIM",
-		config = config or RulesConfig.get(),
+		config = config or RulesConfig.get("Martinique"),
 		deck = DECK,
 		rulesEngine = engine,
 		botAI = bot,
@@ -269,7 +269,7 @@ end
 -- Table en phase Playing avec `humans` faux clients (ids 1..humans).
 local function startedHarness(seed: number, humans: number, config: GameService.Config?): Harness
 	local h = newHarness(seed, config)
-	local playerCount = (config or RulesConfig.get()).playerCount
+	local playerCount = (config or RulesConfig.get("Martinique")).playerCount
 	for userId = 1, humans do
 		join(h, userId)
 	end
@@ -628,7 +628,7 @@ end)
 print("Parties complètes")
 
 test("partie à 4 joueurs : 28 dominos distribués, partie terminée", function()
-	local config = RulesConfig.get()
+	local config = RulesConfig.get("Martinique")
 	config.playerCount = 4
 	local h = startedHarness(14, 4, config)
 	local state = assert(h.game.getState(), "état")
@@ -880,7 +880,7 @@ local function addRandomClient(h: Harness, userId: number, anchor: boolean, rng:
 end
 
 local function simulateTable(seed: number, playerCount: number)
-	local config = RulesConfig.get()
+	local config = RulesConfig.get("Martinique")
 	config.playerCount = playerCount
 	local levels: { GameService.BotLevel } = { "easy", "normal", "tonton" }
 	local h = newHarness(seed, config, levels[seed % #levels + 1])

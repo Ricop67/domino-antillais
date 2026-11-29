@@ -48,7 +48,7 @@ type Harness = {
 	players: { [number]: Player },
 }
 
-local function newHarness(maxTables: number?): Harness
+local function newHarness(maxTables: number?, preset: string?): Harness
 	local clock = VirtualClock.new()
 	local rng = makeRng(42)
 	local h: Harness = { clock = clock, lobby = nil :: any, tables = {}, players = {} }
@@ -56,7 +56,7 @@ local function newHarness(maxTables: number?): Harness
 		createTable = function(options)
 			local gameTable = GameService.new({
 				tableId = options.tableId,
-				config = RulesConfig.get(),
+				config = RulesConfig.get(preset or "Martinique"),
 				deck = DECK,
 				rulesEngine = RulesEngine,
 				botAI = BotAI,
@@ -130,6 +130,19 @@ test("Jouer : assis tout de suite, puis les suivants rejoignent la même table",
 	join(h, 4)
 	expect(request(h, 4, { action = "play" }), true, "quatrième joueur")
 	expect(h.lobby.getTableCount(), 2, "nouvelle table pour le 4e")
+end)
+
+test("règle par défaut, tables à 4 chaises : 4 humains à la même table, le 5e sur une nouvelle", function()
+	local h = newHarness(nil, RulesConfig.DEFAULT_PRESET)
+	for userId = 1, 4 do
+		join(h, userId)
+		expect(request(h, userId, { action = "play" }), true, `joueur {userId}`)
+	end
+	expect(h.lobby.getTableCount(), 1, "une seule table")
+	expect(phaseOf(h, 1), "Dealing", "4 joueurs : la partie démarre")
+	join(h, 5)
+	expect(request(h, 5, { action = "play" }), true, "cinquième joueur")
+	expect(h.lobby.getTableCount(), 2, "nouvelle table pour le 5e")
 end)
 
 test("Jouer seul : bots ajoutés après 10 s", function()

@@ -41,7 +41,7 @@ local function tile(a: number, b: number): TileDefs.Tile
 end
 
 local function newMatch(seed: number, config: RulesEngine.Config?): RulesEngine.TableState
-	return RulesEngine.newMatch(config or RulesConfig.get(), DECK, makeRng(seed))
+	return RulesEngine.newMatch(config or RulesConfig.get("Martinique"), DECK, makeRng(seed))
 end
 
 -- État fabriqué : mains imposées, chaîne vide ou réduite à un domino.
@@ -100,6 +100,32 @@ test("3 mains de 7 sans doublon, 7 dominos inutilisés", function()
 	end
 	expect(#DECK, 28, "jeu d'origine intact")
 	expect(DECK[1].id, 1, "jeu d'origine non mélangé")
+end)
+
+test("règle par défaut (Martinique à 4) : 4 mains de 7, les 28 dominos en jeu, le double-six ouvre", function()
+	local config = RulesConfig.get()
+	expect(config.playerCount, 4, "4 joueurs")
+	for seed = 1, 200 do
+		local state = RulesEngine.newMatch(config, DECK, makeRng(seed))
+		expect(#state.hands, 4, "nombre de mains")
+		local seen: { [number]: boolean } = {}
+		local total = 0
+		for _, hand in state.hands do
+			expect(#hand, 7, "taille de main")
+			for _, t in hand do
+				assert(not seen[t.id], "domino distribué deux fois")
+				seen[t.id] = true
+				total += 1
+			end
+		end
+		expect(total, 28, "tous les dominos distribués")
+		local opener = state.hands[state.currentPlayer]
+		local hasDoubleSix = false
+		for _, t in opener do
+			hasDoubleSix = hasDoubleSix or (t.a == 6 and t.b == 6)
+		end
+		assert(hasDoubleSix, "celui qui a le double-six ouvre")
+	end
 end)
 
 test("même seed = même distribution, seeds différentes = distributions différentes", function()
@@ -230,7 +256,7 @@ test("blocage avec égalité au plus petit total : manche nulle", function()
 end)
 
 test("blockRule = void : manche nulle", function()
-	local config = RulesConfig.get()
+	local config = RulesConfig.get("Martinique")
 	config.blockRule = "void"
 	local state = blockRound({ { tile(4, 5) }, { tile(0, 1) }, { tile(2, 3) } }, config)
 	local result = assert(state.roundResult, "résultat absent")
@@ -307,7 +333,7 @@ test("capot : gagner 3-0 sans que personne d'autre n'ait gagné de manche", func
 end)
 
 test("capot désactivé dans la config : jamais annoncé", function()
-	local config = RulesConfig.get()
+	local config = RulesConfig.get("Martinique")
 	config.capotEnabled = false
 	local state = makeState({ { tile(2, 6) }, { tile(0, 0) }, { tile(1, 1) } }, tile(2, 5), config)
 	state.scores = { 2, 0, 0 }
@@ -316,7 +342,7 @@ test("capot désactivé dans la config : jamais annoncé", function()
 end)
 
 test("les options non implémentées sont refusées", function()
-	local teams = RulesConfig.get()
+	local teams = RulesConfig.get("Martinique")
 	teams.teamsEnabled = true
 	expect(pcall(newMatch, 1, teams), false, "équipes")
 end)
@@ -324,7 +350,7 @@ end)
 test("500 parties au hasard se terminent avec des invariants respectés", function()
 	for seed = 1, 500 do
 		local rng = makeRng(seed)
-		local state = RulesEngine.newMatch(RulesConfig.get(), DECK, rng)
+		local state = RulesEngine.newMatch(RulesConfig.get("Martinique"), DECK, rng)
 		local steps = 0
 		while state.phase ~= "MatchEnd" do
 			steps += 1

@@ -2,7 +2,7 @@
 
 Jeu Roblox de domino antillais (Martinique, Guadeloupe, Guyane) : table avec nappe madras,
 claquer des dominos, tchatche en créole, règles locales (boudé, cochon, capot).
-Développeur solo. Objectif : MVP jouable et sorti en 2 semaines (sortie discrète le 13 décembre).
+Développeur solo. Sortie discrète le 20 décembre 2026 (reportée du 13 par le propriétaire, le 29 nov.).
 
 ## Stack et commandes
 - Rojo (sync VS Code → Studio) : `rojo serve` (tourne en permanence dans un autre terminal, ne pas le lancer toi-même)
@@ -132,7 +132,9 @@ tests/
 - Mélange et distribution uniquement côté serveur.
 
 ## Règles du jeu (tout dans RulesConfig)
-Préréglage « Martinique » par défaut (confirmé par le propriétaire) :
+Préréglage par défaut « Martinique à 4 » (choix du propriétaire le 29 nov. : tables à 4 chaises) : mêmes règles que
+« Martinique » ci-dessous, mais 4 joueurs chacun pour soi, 7 dominos chacun, les 28 dominos distribués.
+Préréglage « Martinique » (à 3, gardé et testé) :
 - Double-six, 28 dominos. 3 joueurs, 7 dominos chacun, les 7 restants ne sont pas utilisés (pas de pioche).
 - Premier coup : 1re manche, le plus haut double ouvre (et doit être posé) ; ensuite le gagnant de la manche
   précédente ouvre avec le domino de son choix (après une manche nulle : de nouveau le plus haut double).
@@ -174,9 +176,16 @@ en pièces gagnées en jouant ou en Game Pass, Vaval et Soucougnan pendant le Ca
 courte ensuite, bouton « passer », effets réduits, 3 flashs/s max. Animés par code en attendant de vraies animations.
 Sacs madras (booster version A) : GRATUITS, gagnés en jouant (1 de bienvenue, puis 1 toutes les 3 parties), tirage au
 serveur, chances affichées. Jamais vendus (pas de boîte aléatoire payante). Booster version B : en réserve.
+Ajouts du 29 nov. (demande du propriétaire), dans cet ordre : 1) tête qui tourne (regard visible par la table),
+2) animations de table (brassage, lever ses dominos, vie à la table, réactions), 3) place de bourg où l'on marche,
+avec 4 à 6 tables partagées (on s'assoit pour jouer ; « Jouer » reste), 4) mode tournage + scénario de bande-annonce.
+Précisions du 29 nov. (captures d'un autre jeu de domino comme référence d'ambiance, sans copier son décor) :
+vrai personnage qui marche et s'assoit sur une chaise (« Rejoindre le jeu », touche E / appui), caméra 3e personne
+libre + bouton vue « par les yeux », 4 chaises et 4 joueurs par table, décor « lakou du soir » (palissade tôle et bois,
+guirlande, manguier, cocotiers, fanions madras ; 4 à 6 tables), au-dessus des têtes : nom + titre créole gagné avec
+les victoires (ex. Ti-moun → Joueur → Tonton → Maître domino) et icône pour les bots.
 HORS MVP (ne pas coder sauf demande explicite) : pouvoirs qui changent la partie (mode Pouvwa, après la sortie),
-autres articles de boutique, pass VIP, classement Elo,
-tournois, quêtes, salon élaboré, autres langues, musique dynamique.
+autres articles de boutique, pass VIP, classement Elo, tournois, quêtes, autres langues, musique dynamique.
 
 ## Raccourcis de test (Roblox Studio uniquement)
 F2 = stats de tous les bijoux + 1000 pièces ; F3 = coup final préparé (en partie, après le premier domino) ;
